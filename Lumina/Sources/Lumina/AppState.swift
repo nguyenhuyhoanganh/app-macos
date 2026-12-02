@@ -64,12 +64,23 @@ final class AppState {
     func refreshLoginItem() { launchAtLogin = LoginItem.isEnabled }
 
     @ObservationIgnored private var ticker: Timer?
+    /// Lúc máy/màn vừa ngủ dậy: trong một lúc sau đó, màn đã tắt mà sáng lại là do macOS, không phải người dùng.
+    @ObservationIgnored private var wokeAt: Date?
 
     init() {
         if preventSleep { sleepGuard.set(true) }
         nitsProfiles = Self.loadProfiles()
         defer { updateSyncTimer() }
         registry.onChange = { [weak self] in self?.displaysChanged() }
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.wokeAt = Date()
+                    self?.registry.scheduleReload()
+                }
+            }
+        }
         displaysChanged()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -474,9 +485,16 @@ final class AppState {
     /// Sau mỗi lần cấu hình màn: quên màn đã sáng lại từ ngoài Lumina; không còn màn nào bật
     /// (vd rút màn ngoài khi màn tích hợp đang tắt) thì bật lại ngay để máy không tối đen.
     private func checkDisabledDisplays() {
-        let online = registry.displays.map(\.id) + registry.mirroring
+        let active = registry.displays.map(\.id)
+        if let woke = wokeAt, Date().timeIntervalSince(woke) < 30 {
+            // Chỉ chờ lần reload sau khi tắt lại được; lỗi thì để màn sáng (quên nó) chứ không thử lặp mãi.
+            let again = DisplayDisabling.toDisableAgainAfterWake(disabledDisplays, active: active)
+                .filter { (try? DisplayPowerService.setEnabled($0.id, false)) != nil }
+            if !again.isEmpty { registry.scheduleReload(); return }
+        }
+        let online = active + registry.mirroring
         disabledDisplays = DisplayDisabling.stillDisabled(disabledDisplays, online: online)
-        for d in DisplayDisabling.mustReenable(active: registry.displays.map(\.id), disabled: disabledDisplays) {
+        for d in DisplayDisabling.mustReenable(active: active, disabled: disabledDisplays) {
             enable(d.id)
         }
     }

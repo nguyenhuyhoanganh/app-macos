@@ -463,6 +463,16 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
         #expect(DisplayDisabling.stillDisabled([mac], online: [1, 4]).isEmpty)
         #expect(DisplayDisabling.stillDisabled([mac], online: [4]) == [mac])
     }
+    @Test func afterWakeTurnsOffAgainWhatMacOSTurnedBackOn() {
+        #expect(DisplayDisabling.toDisableAgainAfterWake([mac], active: [1, 4]) == [mac])
+        #expect(DisplayDisabling.toDisableAgainAfterWake([mac], active: [4]).isEmpty)       // vẫn đang tắt
+    }
+    @Test func afterWakeNeverTurnsOffTheLastDisplays() {
+        let ext = DisabledDisplay(id: 5, name: "Ngoài", isBuiltIn: false)
+        #expect(DisplayDisabling.toDisableAgainAfterWake([mac], active: [1]).isEmpty)        // màn ngoài đã rút
+        #expect(DisplayDisabling.toDisableAgainAfterWake([mac, ext], active: [1, 5]).isEmpty) // không còn màn nào khác
+        #expect(DisplayDisabling.toDisableAgainAfterWake([mac, ext], active: [1, 4, 5]) == [mac, ext])
+    }
     @Test func roundTripsThroughJSON() throws {
         let data = try JSONEncoder().encode([mac])
         #expect(try JSONDecoder().decode([DisabledDisplay].self, from: data) == [mac])

@@ -862,7 +862,7 @@ extension DevTools {
 
 extension DevTools {
     /// Bấm thật công cụ "Tắt màn tích hợp": tắt → không đếm ngược, 20 giây sau vẫn tắt (lỗi cũ: tự bật lại
-    /// sau 15 giây khi popover đóng) → bật lại bằng icon phát sáng; tắt/bật từ cửa sổ.
+    /// sau 15 giây khi popover đóng) → bật lại bằng icon phát sáng; tắt/bật từ cửa sổ; giả lập ngủ dậy.
     /// Cuối cùng màn tích hợp phải sáng và màn chính như cũ.
     static func builtInOffTest() {
         guard let c = AppDelegate.statusItem else { exit(2) }
@@ -903,10 +903,17 @@ extension DevTools {
             (31.0, { check("tắt từ cửa sổ", !macOn())
                      axPress("Tắt màn tích hợp (cửa sổ)", in: win()) }),
             (33.5, { check("bật lại từ cửa sổ", macOn() && app.builtInDisabled == nil)
+                     MainWindowController.shared.close()
+                     app.setBuiltInEnabled(false) }),
+            // Giả lập ngủ dậy: macOS bật lại màn tích hợp từ ngoài Lumina.
+            (35.5, { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+                     try? DisplayPowerService.setEnabled(mac.id, true) }),
+            (39.5, { check("ngủ dậy, macOS bật lại màn → Lumina tắt lại", !macOn() && app.builtInDisabled != nil)
+                     app.setBuiltInEnabled(true) }),
+            (42.0, { check("người dùng bật lại ngay sau khi ngủ dậy → vẫn sáng", macOn() && app.builtInDisabled == nil)
                      check("màn chính trở lại như trước", CGMainDisplayID() == mainBefore)
-                     if app.builtInDisabled != nil { app.setBuiltInEnabled(true) }
-                     MainWindowController.shared.close() }),
-            (34.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+                     if app.builtInDisabled != nil { app.setBuiltInEnabled(true) } }),
+            (43.0, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
                      exit(failures == 0 ? 0 : 1) }),
         ]
         for (t, step) in steps {

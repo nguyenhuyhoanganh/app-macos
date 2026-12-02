@@ -24,6 +24,15 @@ public enum DisplayDisabling {
         active.isEmpty ? disabled : []
     }
 
+    /// Ngủ dậy, macOS có thể bật lại màn đã tắt để chắc người dùng còn thấy màn hình (BetterDisplay có
+    /// tuỳ chọn "Disconnect reconnected displays upon wake" cho đúng việc này). Trả về những màn cần tắt lại:
+    /// đã sáng lại, và vẫn còn ít nhất một màn khác — không nằm trong danh sách tắt — đang bật.
+    public static func toDisableAgainAfterWake(_ disabled: [DisabledDisplay], active: [UInt32]) -> [DisabledDisplay] {
+        let ids = Set(disabled.map(\.id))
+        guard active.contains(where: { !ids.contains($0) }) else { return [] }
+        return disabled.filter { active.contains($0.id) }
+    }
+
     /// Bỏ những màn đã sáng lại từ ngoài Lumina (System Settings, đăng xuất, khởi động lại máy).
     public static func stillDisabled(_ disabled: [DisabledDisplay], online: [UInt32]) -> [DisabledDisplay] {
         disabled.filter { !online.contains($0.id) }
