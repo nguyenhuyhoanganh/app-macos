@@ -8,8 +8,6 @@ struct PendingChange {
     enum Revert: Equatable {
         case mode(Int32)
         case rotation(Int)
-        /// Màn vừa bị tắt hẳn: hoàn tác = bật lại.
-        case reenable
     }
 
     let displayID: CGDirectDisplayID
@@ -90,8 +88,7 @@ final class AppState {
         brightnessService.rescan(registry.displays)
         let ids = Set(registry.displays.map(\.id))
         brightness = brightness.filter { ids.contains($0.key) }
-        // Màn bị rút: bỏ hoàn tác. Riêng màn vừa tắt hẳn thì biến mất là đúng ý, vẫn giữ để bật lại.
-        if let p = pending, p.revert != .reenable, !ids.contains(p.displayID) { finishPending() }
+        if let p = pending, !ids.contains(p.displayID) { finishPending() } // màn bị rút: bỏ hoàn tác
         checkDisabledDisplays()
         refreshBrightness()
     }
@@ -439,7 +436,9 @@ final class AppState {
         }
     }
 
-    /// Tắt hẳn một màn; chờ xác nhận và tự bật lại sau 15 giây như đổi độ phân giải.
+    /// Tắt hẳn một màn, như gập máy. Không đếm ngược tự hoàn tác: màn còn lại vẫn dùng bình thường, và
+    /// thanh "Giữ?" nằm trong popover — popover đóng khi bấm ra ngoài nên người dùng không kịp thấy,
+    /// màn tự sáng lại sau 15 giây (lỗi đã gặp). An toàn nằm ở `checkDisabledDisplays` và lúc thoát app.
     func disable(_ d: DisplaySnapshot) {
         guard DisplayDisabling.canDisable(d.id, active: registry.displays.map(\.id)) else {
             errorMessage = LuminaError.lastDisplay.localizedDescription
@@ -450,9 +449,6 @@ final class AppState {
         do {
             try DisplayPowerService.setEnabled(d.id, false)
             disabledDisplays.append(DisabledDisplay(id: d.id, name: d.name, isBuiltIn: d.isBuiltIn))
-            pending = PendingChange(displayID: d.id, summary: d.isBuiltIn ? "tắt màn tích hợp" : "tắt \(d.name)",
-                                    revert: .reenable, timer: AutoRevert(start: Date()))
-            startTicker()
         } catch {
             errorMessage = "Không tắt được \(d.isBuiltIn ? "màn tích hợp" : d.name): \(error.localizedDescription)"
         }
@@ -461,7 +457,6 @@ final class AppState {
 
     func enable(_ id: CGDirectDisplayID) {
         willReconfigure()
-        if let p = pending, p.revert == .reenable, p.displayID == id { finishPending() }
         do {
             try DisplayPowerService.setEnabled(id, true)
             disabledDisplays.removeAll { $0.id == id }
@@ -484,9 +479,6 @@ final class AppState {
         for d in DisplayDisabling.mustReenable(active: registry.displays.map(\.id), disabled: disabledDisplays) {
             enable(d.id)
         }
-        if let p = pending, p.revert == .reenable, !disabledDisplays.contains(where: { $0.id == p.displayID }) {
-            finishPending()
-        }
     }
 
     private static func loadDisabled() -> [DisabledDisplay] {
@@ -498,7 +490,6 @@ final class AppState {
 
     func revertPending() {
         guard let p = pending else { return }
-        if p.revert == .reenable { enable(p.displayID); return }
         willReconfigure()
         finishPending()
         guard registry.display(p.displayID) != nil else { return }
@@ -506,7 +497,6 @@ final class AppState {
             switch p.revert {
             case .mode(let id): try modeService.apply(modeID: id, to: p.displayID)
             case .rotation(let degrees): try MonitorPanel.setRotation(p.displayID, degrees: degrees)
-            case .reenable: break
             }
         } catch { errorMessage = error.localizedDescription }
         registry.scheduleReload()

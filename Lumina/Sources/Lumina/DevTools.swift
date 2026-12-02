@@ -861,8 +861,9 @@ extension DevTools {
 }
 
 extension DevTools {
-    /// Bấm thật công cụ "Tắt màn tích hợp": tắt → Hoàn tác; tắt → Giữ → bật lại bằng icon phát sáng;
-    /// tắt từ cửa sổ rồi để 15 giây tự bật lại. Cuối cùng màn tích hợp phải sáng và màn chính như cũ.
+    /// Bấm thật công cụ "Tắt màn tích hợp": tắt → không đếm ngược, 20 giây sau vẫn tắt (lỗi cũ: tự bật lại
+    /// sau 15 giây khi popover đóng) → bật lại bằng icon phát sáng; tắt/bật từ cửa sổ.
+    /// Cuối cùng màn tích hợp phải sáng và màn chính như cũ.
     static func builtInOffTest() {
         guard let c = AppDelegate.statusItem else { exit(2) }
         let app = Shared.app
@@ -878,35 +879,34 @@ extension DevTools {
         let pop = { c.panelContentView }
         let win = { MainWindowController.shared.windowContentView }
         func macOn() -> Bool { CGDisplayIsOnline(mac.id) != 0 && app.displays.contains { $0.id == mac.id } }
-        func openTools() { c.openOnExternalForTesting(); c.layout.toolsOpen = true; c.layout.openTool = nil }
+        func openTools(on display: CGDirectDisplayID? = nil) {
+            if let display { c.open(on: display) } else { c.openOnExternalForTesting() }
+            c.layout.toolsOpen = true; c.layout.openTool = nil
+        }
 
         let steps: [(Double, () -> Void)] = [
-            (1.0, { openTools() }),
+            (1.0, { openTools(on: mac.id) }),     // như người dùng: bấm icon trên menu bar màn tích hợp
             (2.0, { check("popover có công cụ Tắt màn tích hợp", axFind("Tắt màn tích hợp", in: pop()) != nil)
                     axClick("Tắt màn tích hợp", in: pop()) }),
             (4.0, { check("bấm → màn tích hợp tắt hẳn", !macOn() && app.builtInDisabled != nil)
-                    check("hiện “Giữ tắt màn tích hợp?”", app.pending?.revert == .reenable)
-                    openTools() }),
-            (5.0, { axPress("Hoàn tác", in: pop()) }),
-            (7.0, { check("Hoàn tác → màn tích hợp sáng lại", macOn() && app.builtInDisabled == nil && app.pending == nil)
-                    openTools() }),
-            (8.0, { axClick("Tắt màn tích hợp", in: pop()) }),
-            (10.0, { openTools() }),
-            (11.0, { axPress("Giữ", in: pop()) }),
-            (12.0, { check("Giữ → vẫn tắt, hết đếm ngược", !macOn() && app.pending == nil)
-                     check("icon phát sáng “Bật lại màn tích hợp” ở tiêu đề Công cụ",
+                    check("không bắt xác nhận / đếm ngược", app.pending == nil)
+                    c.close() }),                  // bấm ra ngoài: popover đóng
+            (24.0, { check("20 giây sau vẫn tắt (không tự bật lại)", !macOn() && app.builtInDisabled != nil)
+                     openTools() }),
+            (25.0, { check("icon phát sáng “Bật lại màn tích hợp” ở tiêu đề Công cụ",
                            axFind("Bật lại màn tích hợp", in: pop()) != nil)
                      axClick("Bật lại màn tích hợp", in: pop()) }),
-            (14.5, { check("icon phát sáng → màn tích hợp sáng lại", macOn() && app.builtInDisabled == nil)
+            (27.5, { check("icon phát sáng → màn tích hợp sáng lại", macOn() && app.builtInDisabled == nil)
                      MainWindowController.shared.show()
                      MainWindowController.shared.nav.selection = .tools }),
-            (16.0, { axPress("Tắt màn tích hợp (cửa sổ)", in: win()) }),
-            (18.0, { check("tắt từ cửa sổ", !macOn()) }),
-            (34.5, { check("không xác nhận → sau 15 giây tự bật lại", macOn() && app.builtInDisabled == nil && app.pending == nil)
+            (29.0, { axPress("Tắt màn tích hợp (cửa sổ)", in: win()) }),
+            (31.0, { check("tắt từ cửa sổ", !macOn())
+                     axPress("Tắt màn tích hợp (cửa sổ)", in: win()) }),
+            (33.5, { check("bật lại từ cửa sổ", macOn() && app.builtInDisabled == nil)
                      check("màn chính trở lại như trước", CGMainDisplayID() == mainBefore)
                      if app.builtInDisabled != nil { app.setBuiltInEnabled(true) }
                      MainWindowController.shared.close() }),
-            (35.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+            (34.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
                      exit(failures == 0 ? 0 : 1) }),
         ]
         for (t, step) in steps {
@@ -914,3 +914,4 @@ extension DevTools {
         }
     }
 }
+

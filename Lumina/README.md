@@ -19,7 +19,7 @@
   - **Đồng bộ độ sáng** — các màn khác sáng bằng số nit (ước lượng) của màn tích hợp, bám theo cả phím độ sáng và chế độ tự chỉnh theo ánh sáng phòng. Mỗi màn có đường quy đổi riêng: MacBook Pro XDR ~1–600 nit theo cảm nhận (số đo: tối đa 540–646, tối thiểu 1,2 nit; 1000 nit chỉ khi môi trường sáng và bật tự chỉnh độ sáng — lúc đó Lumina không biết macOS đẩy thêm bao nhiêu), Kuycon P27G ~50–500 nit tuyến tính qua DDC (500 nit theo thông số bán lẻ). Chỉnh nit tối đa/tối thiểu trong cửa sổ; khi đang đồng bộ, kéo thanh của màn phụ cho khớp mắt thì Lumina nhớ mức bù đó.
   - **Sắp xếp màn hình** — bản đồ thu nhỏ, kéo-thả một màn (tự hít vào cạnh màn bên cạnh, không chồng) và **chọn màn chính** (menu bar, Dock).
   - **Phản chiếu màn hình** — bật: mọi màn hiện giống màn chính; tắt: mở rộng (extend), mỗi màn một desktop.
-  - **Tắt màn tích hợp** — tắt hẳn màn MacBook như khi gập máy, chỉ dùng màn ngoài (SkyLight `SLSConfigureDisplayEnabled`, hiệu lực tới khi đăng xuất). Có đếm ngược 15 giây tự bật lại; bật lại bằng công tắc hoặc icon phát sáng. Rút màn ngoài hoặc thoát Lumina thì màn tích hợp tự sáng lại. Cứu bằng dòng lệnh: `Lumina enable 1`.
+  - **Tắt màn tích hợp** — tắt hẳn màn MacBook như khi gập máy, chỉ dùng màn ngoài (SkyLight `SLSConfigureDisplayEnabled`, hiệu lực tới khi đăng xuất). Không đếm ngược tự hoàn tác (màn còn lại vẫn dùng bình thường); bật lại bằng công tắc hoặc icon phát sáng. Rút màn ngoài hoặc thoát Lumina thì màn tích hợp tự sáng lại. Cứu bằng dòng lệnh: `Lumina enable 1`.
   - **Xoay màn hình** — 0°/90°/180°/270° cho từng màn (MonitorPanel, private); cũng tự hoàn tác sau 15 giây.
 - **Cửa sổ Lumina** — bấm Lumina.app trong Applications (hoặc nút cửa sổ trên popover) để mở cửa sổ tuỳ chỉnh đầy đủ kiểu Cài đặt hệ thống (Form grouped gốc của macOS): từng màn (số liệu, độ sáng, độ phân giải, bố cục, HDR và màu, độ sáng thật), công cụ, cài đặt chung. Cửa sổ và popover **dùng chung một trạng thái** nên đổi ở đâu cũng hiện ngay ở chỗ kia. Khi cửa sổ mở app hiện ở Dock; đóng cửa sổ thì trở lại chạy nền.
 - Không hiện ở Dock khi chạy nền, **mở cùng máy** (mở cùng máy thì chỉ chạy nền, không bật cửa sổ).
@@ -77,7 +77,7 @@ Kiểm tra trên máy thật (cần một màn ngoài; mọi thay đổi đượ
 ```bash
 build/Lumina.app/Contents/MacOS/Lumina --tools-test    # bấm thật vào mục Công cụ, xoay, HiDPI, tỉ lệ, màn chính, phản chiếu
 build/Lumina.app/Contents/MacOS/Lumina --window-test   # cửa sổ ↔ popover đồng bộ
-build/Lumina.app/Contents/MacOS/Lumina --builtin-off-test   # tắt màn tích hợp: Hoàn tác, Giữ, icon bật lại, tự bật lại sau 15 giây
+build/Lumina.app/Contents/MacOS/Lumina --builtin-off-test   # tắt màn tích hợp: vẫn tắt khi popover đóng, bật lại bằng icon và từ cửa sổ
 build/Lumina.app/Contents/MacOS/Lumina --fit-test      # popover vừa màn tích hợp khi mở hết
 build/Lumina.app/Contents/MacOS/Lumina --sync-test     # đồng bộ độ sáng, đọc ngược DDC của màn ngoài
 build/Lumina.app/Contents/MacOS/Lumina --color-test    # HDR (popover ↔ cửa sổ), điểm trắng qua DDC, Display P3
