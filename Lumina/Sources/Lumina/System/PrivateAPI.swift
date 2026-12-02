@@ -11,6 +11,7 @@ enum PrivateAPI {
     typealias DSSet = @convention(c) (CGDirectDisplayID, Float) -> Int32
     typealias DSCan = @convention(c) (CGDirectDisplayID) -> Bool
     typealias DSAutoEnabled = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Bool>) -> Int32
+    typealias ConfigureEnabled = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> CGError
 
     private static let displayServicesPath = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
 
@@ -24,6 +25,9 @@ enum PrivateAPI {
     /// "Tự động điều chỉnh độ sáng" (cảm biến ánh sáng môi trường). Kiểu (màn, &kết quả) → mã lỗi, 0 = ok.
     static let displayServicesAutoBrightnessEnabled: DSAutoEnabled? =
         symbol("DisplayServicesAmbientLightCompensationEnabled", in: displayServicesPath)
+
+    /// Tắt/bật hẳn một màn trong một lần cấu hình (SkyLight), như gập MacBook.
+    static let configureDisplayEnabled: ConfigureEnabled? = symbol("SLSConfigureDisplayEnabled")
 
     /// `nil` khi không đọc được (thiếu hàm hoặc màn không có cảm biến).
     static func isAutoBrightnessOn(_ id: CGDirectDisplayID) -> Bool? {

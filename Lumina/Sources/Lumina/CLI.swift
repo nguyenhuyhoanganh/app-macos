@@ -10,6 +10,7 @@ import LuminaCore
 ///   Lumina login-item [on|off]      (chạy binary bên trong Lumina.app)
 ///   Lumina arrange <displayID> <x> <y>   (đặt màn vào toạ độ, tự hít cạnh)
 ///   Lumina vcp <displayID> <mã hex> [giá trị]   (đọc/ghi một mã DDC/CI, vd 0x14 = chế độ màu)
+///   Lumina disable <displayID> | enable <displayID>   (tắt hẳn / bật lại một màn; ID màn tích hợp thường là 1)
 @MainActor
 enum CLI {
     static func run(_ args: [String]) -> Int32 {
@@ -102,6 +103,19 @@ enum CLI {
                 for (id, p) in o.sorted(by: { $0.key < $1.key }) { print("\(id)\t\(Int(p.x)),\(Int(p.y))") }
                 return 0
             } catch { fputs("\(error.localizedDescription)\n", stderr); return 1 }
+
+        case "disable", "enable":
+            guard let arg = args[safe: 1], let id = UInt32(arg) else {
+                fputs("Cách dùng: Lumina \(args[0]) <displayID>\n", stderr); return 2
+            }
+            let on = args[0] == "enable"
+            if !on, !DisplayDisabling.canDisable(id, active: registry.displays.map(\.id)) {
+                fputs("\(LuminaError.lastDisplay.localizedDescription)\n", stderr); return 1
+            }
+            do { try DisplayPowerService.setEnabled(id, on) }
+            catch { fputs("\(error.localizedDescription)\n", stderr); return 1 }
+            print("Màn \(id): \(on ? "đã bật" : "đã tắt")")
+            return 0
 
         case "login-item":
             if let arg = args[safe: 1] {

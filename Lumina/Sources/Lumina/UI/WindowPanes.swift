@@ -393,7 +393,7 @@ struct ToolsPaneV2: View {
                         .padding(.horizontal, 30).padding(.top, 22)
                     // Hai cột dài gần bằng nhau: trái là công tắc + phản chiếu + xoay, phải là bản đồ + màn chính.
                     HStack(alignment: .top, spacing: 0) {
-                        Form { switchesSection; mirrorSection; rotateSection }.formStyle(.grouped)
+                        Form { switchesSection; mirrorSection; builtInSection; rotateSection }.formStyle(.grouped)
                         Form { arrangeSection(includeMirror: false, mapHeight: 290) }.formStyle(.grouped)
                     }
                 }
@@ -403,6 +403,7 @@ struct ToolsPaneV2: View {
                         PaneHeader(title: "Công cụ", subtitle: "Dùng chung với popover trên menu bar")
                     }
                     arrangeSection(includeMirror: true, mapHeight: ToolsSection.mapHeight + 40)
+                    builtInSection
                     rotateSection
                 }
                 .formStyle(.grouped)
@@ -441,6 +442,18 @@ struct ToolsPaneV2: View {
             Text("Tắt: mỗi màn một desktop (mở rộng).")
         }
         .accessibilityLabel("Phản chiếu màn hình")
+    }
+
+    @ViewBuilder private var builtInSection: some View {
+        if app.canToggleBuiltIn {
+            Section("Màn tích hợp") {
+                Toggle(isOn: Binding(get: { app.builtInDisabled != nil }, set: { app.setBuiltInEnabled(!$0) })) {
+                    Text("Tắt màn tích hợp")
+                    Text("Như gập máy: chỉ dùng màn ngoài. Rút màn ngoài hoặc thoát Lumina thì tự bật lại.")
+                }
+                .accessibilityLabel("Tắt màn tích hợp (cửa sổ)")
+            }
+        }
     }
 
     private func arrangeSection(includeMirror: Bool, mapHeight: CGFloat) -> some View {

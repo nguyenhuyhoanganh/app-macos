@@ -8,6 +8,8 @@ struct PendingChange {
     enum Revert: Equatable {
         case mode(Int32)
         case rotation(Int)
+        /// Màn vừa bị tắt hẳn: hoàn tác = bật lại.
+        case reenable
     }
 
     let displayID: CGDirectDisplayID
@@ -40,6 +42,12 @@ final class AppState {
         }
     }
 
+    /// Màn Lumina đã tắt hẳn (công cụ "Tắt màn tích hợp"). Màn tắt biến khỏi danh sách của macOS,
+    /// nên nhớ lại (cả qua lần mở app sau, nếu app thoát bất thường) để luôn còn nút bật lại.
+    private(set) var disabledDisplays: [DisabledDisplay] = AppState.loadDisabled() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(disabledDisplays), forKey: "disabledDisplays") }
+    }
+
     /// Mở cùng máy. Giữ ở đây (không phải trong view) để popover và cửa sổ luôn hiện cùng một giá trị.
     private(set) var launchAtLogin = LoginItem.isEnabled
 
@@ -66,7 +74,10 @@ final class AppState {
         registry.onChange = { [weak self] in self?.displaysChanged() }
         displaysChanged()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.brightnessService.restoreSoftwareDimming() }
+            MainActor.assumeIsolated {
+                self?.brightnessService.restoreSoftwareDimming()
+                self?.reenableAllDisplays()   // thoát Lumina thì không để màn nào tắt mà không còn nút bật lại
+            }
         }
     }
 
@@ -79,7 +90,9 @@ final class AppState {
         brightnessService.rescan(registry.displays)
         let ids = Set(registry.displays.map(\.id))
         brightness = brightness.filter { ids.contains($0.key) }
-        if let p = pending, !ids.contains(p.displayID) { finishPending() } // màn bị rút: bỏ hoàn tác
+        // Màn bị rút: bỏ hoàn tác. Riêng màn vừa tắt hẳn thì biến mất là đúng ý, vẫn giữ để bật lại.
+        if let p = pending, p.revert != .reenable, !ids.contains(p.displayID) { finishPending() }
+        checkDisabledDisplays()
         refreshBrightness()
     }
 
@@ -406,10 +419,86 @@ final class AppState {
         registry.scheduleReload()
     }
 
+    // MARK: Tắt hẳn màn
+
+    var builtInDisabled: DisabledDisplay? { disabledDisplays.first(where: \.isBuiltIn) }
+
+    /// Công cụ "Tắt màn tích hợp" chỉ hiện khi tắt được (còn màn khác đang bật) hoặc đang tắt (để bật lại).
+    var canToggleBuiltIn: Bool {
+        guard DisplayPowerService.isAvailable else { return false }
+        if builtInDisabled != nil { return true }
+        guard let mac = registry.displays.first(where: \.isBuiltIn) else { return false }
+        return DisplayDisabling.canDisable(mac.id, active: registry.displays.map(\.id))
+    }
+
+    func setBuiltInEnabled(_ on: Bool) {
+        if on {
+            if let d = builtInDisabled { enable(d.id) }
+        } else if let mac = registry.displays.first(where: \.isBuiltIn) {
+            disable(mac)
+        }
+    }
+
+    /// Tắt hẳn một màn; chờ xác nhận và tự bật lại sau 15 giây như đổi độ phân giải.
+    func disable(_ d: DisplaySnapshot) {
+        guard DisplayDisabling.canDisable(d.id, active: registry.displays.map(\.id)) else {
+            errorMessage = LuminaError.lastDisplay.localizedDescription
+            return
+        }
+        willReconfigure()
+        if pending != nil { revertPending() }     // đang chờ xác nhận thay đổi khác: hoàn tác trước
+        do {
+            try DisplayPowerService.setEnabled(d.id, false)
+            disabledDisplays.append(DisabledDisplay(id: d.id, name: d.name, isBuiltIn: d.isBuiltIn))
+            pending = PendingChange(displayID: d.id, summary: d.isBuiltIn ? "tắt màn tích hợp" : "tắt \(d.name)",
+                                    revert: .reenable, timer: AutoRevert(start: Date()))
+            startTicker()
+        } catch {
+            errorMessage = "Không tắt được \(d.isBuiltIn ? "màn tích hợp" : d.name): \(error.localizedDescription)"
+        }
+        registry.scheduleReload()
+    }
+
+    func enable(_ id: CGDirectDisplayID) {
+        willReconfigure()
+        if let p = pending, p.revert == .reenable, p.displayID == id { finishPending() }
+        do {
+            try DisplayPowerService.setEnabled(id, true)
+            disabledDisplays.removeAll { $0.id == id }
+        } catch {
+            errorMessage = "Không bật lại được màn hình: \(error.localizedDescription)"
+        }
+        registry.scheduleReload()
+    }
+
+    private func reenableAllDisplays() {
+        for d in disabledDisplays { try? DisplayPowerService.setEnabled(d.id, true) }
+        disabledDisplays = []
+    }
+
+    /// Sau mỗi lần cấu hình màn: quên màn đã sáng lại từ ngoài Lumina; không còn màn nào bật
+    /// (vd rút màn ngoài khi màn tích hợp đang tắt) thì bật lại ngay để máy không tối đen.
+    private func checkDisabledDisplays() {
+        let online = registry.displays.map(\.id) + registry.mirroring
+        disabledDisplays = DisplayDisabling.stillDisabled(disabledDisplays, online: online)
+        for d in DisplayDisabling.mustReenable(active: registry.displays.map(\.id), disabled: disabledDisplays) {
+            enable(d.id)
+        }
+        if let p = pending, p.revert == .reenable, !disabledDisplays.contains(where: { $0.id == p.displayID }) {
+            finishPending()
+        }
+    }
+
+    private static func loadDisabled() -> [DisabledDisplay] {
+        guard let data = UserDefaults.standard.data(forKey: "disabledDisplays") else { return [] }
+        return (try? JSONDecoder().decode([DisabledDisplay].self, from: data)) ?? []
+    }
+
     func keepPending() { finishPending() }
 
     func revertPending() {
         guard let p = pending else { return }
+        if p.revert == .reenable { enable(p.displayID); return }
         willReconfigure()
         finishPending()
         guard registry.display(p.displayID) != nil else { return }
@@ -417,6 +506,7 @@ final class AppState {
             switch p.revert {
             case .mode(let id): try modeService.apply(modeID: id, to: p.displayID)
             case .rotation(let degrees): try MonitorPanel.setRotation(p.displayID, degrees: degrees)
+            case .reenable: break
             }
         } catch { errorMessage = error.localizedDescription }
         registry.scheduleReload()

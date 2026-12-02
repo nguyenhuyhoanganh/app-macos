@@ -859,3 +859,58 @@ extension DevTools {
         }
     }
 }
+
+extension DevTools {
+    /// Bấm thật công cụ "Tắt màn tích hợp": tắt → Hoàn tác; tắt → Giữ → bật lại bằng icon phát sáng;
+    /// tắt từ cửa sổ rồi để 15 giây tự bật lại. Cuối cùng màn tích hợp phải sáng và màn chính như cũ.
+    static func builtInOffTest() {
+        guard let c = AppDelegate.statusItem else { exit(2) }
+        let app = Shared.app
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print((ok ? "✓ " : "✗ ") + name)
+            if !ok { failures += 1 }
+        }
+        guard let mac = app.displays.first(where: \.isBuiltIn), app.displays.contains(where: { !$0.isBuiltIn }) else {
+            print("cần màn tích hợp + màn ngoài"); exit(2)
+        }
+        let mainBefore = CGMainDisplayID()
+        let pop = { c.panelContentView }
+        let win = { MainWindowController.shared.windowContentView }
+        func macOn() -> Bool { CGDisplayIsOnline(mac.id) != 0 && app.displays.contains { $0.id == mac.id } }
+        func openTools() { c.openOnExternalForTesting(); c.layout.toolsOpen = true; c.layout.openTool = nil }
+
+        let steps: [(Double, () -> Void)] = [
+            (1.0, { openTools() }),
+            (2.0, { check("popover có công cụ Tắt màn tích hợp", axFind("Tắt màn tích hợp", in: pop()) != nil)
+                    axClick("Tắt màn tích hợp", in: pop()) }),
+            (4.0, { check("bấm → màn tích hợp tắt hẳn", !macOn() && app.builtInDisabled != nil)
+                    check("hiện “Giữ tắt màn tích hợp?”", app.pending?.revert == .reenable)
+                    openTools() }),
+            (5.0, { axPress("Hoàn tác", in: pop()) }),
+            (7.0, { check("Hoàn tác → màn tích hợp sáng lại", macOn() && app.builtInDisabled == nil && app.pending == nil)
+                    openTools() }),
+            (8.0, { axClick("Tắt màn tích hợp", in: pop()) }),
+            (10.0, { openTools() }),
+            (11.0, { axPress("Giữ", in: pop()) }),
+            (12.0, { check("Giữ → vẫn tắt, hết đếm ngược", !macOn() && app.pending == nil)
+                     check("icon phát sáng “Bật lại màn tích hợp” ở tiêu đề Công cụ",
+                           axFind("Bật lại màn tích hợp", in: pop()) != nil)
+                     axClick("Bật lại màn tích hợp", in: pop()) }),
+            (14.5, { check("icon phát sáng → màn tích hợp sáng lại", macOn() && app.builtInDisabled == nil)
+                     MainWindowController.shared.show()
+                     MainWindowController.shared.nav.selection = .tools }),
+            (16.0, { axPress("Tắt màn tích hợp (cửa sổ)", in: win()) }),
+            (18.0, { check("tắt từ cửa sổ", !macOn()) }),
+            (34.5, { check("không xác nhận → sau 15 giây tự bật lại", macOn() && app.builtInDisabled == nil && app.pending == nil)
+                     check("màn chính trở lại như trước", CGMainDisplayID() == mainBefore)
+                     if app.builtInDisabled != nil { app.setBuiltInEnabled(true) }
+                     MainWindowController.shared.close() }),
+            (35.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+                     exit(failures == 0 ? 0 : 1) }),
+        ]
+        for (t, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { step() } }
+        }
+    }
+}

@@ -7,6 +7,8 @@ enum LuminaError: LocalizedError {
     case rotationUnavailable
     case hdrUnavailable
     case colorProfileUnavailable
+    case displayPowerUnavailable
+    case lastDisplay
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +17,8 @@ enum LuminaError: LocalizedError {
         case .rotationUnavailable: "Màn này không xoay được."
         case .hdrUnavailable: "Màn này không bật được HDR."
         case .colorProfileUnavailable: "Không đổi được hồ sơ màu."
+        case .displayPowerUnavailable: "macOS này không cho tắt màn bằng phần mềm."
+        case .lastDisplay: "Không tắt được màn duy nhất đang bật."
         }
     }
 }

@@ -446,3 +446,25 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
         #expect(TopCutout.detect(safeAreaTop: 32, leftArea: nil, rightArea: nil, screenWidth: 1512, name: "x") == .notch(width: 0.12))
     }
 }
+
+@Suite struct DisplayDisablingTests {
+    let mac = DisabledDisplay(id: 1, name: "Tích hợp", isBuiltIn: true)
+
+    @Test func canDisableOnlyWhileAnotherDisplayStaysOn() {
+        #expect(DisplayDisabling.canDisable(1, active: [1, 4]))
+        #expect(!DisplayDisabling.canDisable(1, active: [1]))
+        #expect(!DisplayDisabling.canDisable(7, active: [1, 4]))
+    }
+    @Test func reenablesEverythingWhenNoDisplayIsLeftOn() {
+        #expect(DisplayDisabling.mustReenable(active: [], disabled: [mac]) == [mac])
+        #expect(DisplayDisabling.mustReenable(active: [4], disabled: [mac]).isEmpty)
+    }
+    @Test func forgetsDisplaysThatCameBackOnline() {
+        #expect(DisplayDisabling.stillDisabled([mac], online: [1, 4]).isEmpty)
+        #expect(DisplayDisabling.stillDisabled([mac], online: [4]) == [mac])
+    }
+    @Test func roundTripsThroughJSON() throws {
+        let data = try JSONEncoder().encode([mac])
+        #expect(try JSONDecoder().decode([DisabledDisplay].self, from: data) == [mac])
+    }
+}

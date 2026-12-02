@@ -48,8 +48,8 @@ struct ToolsSection: View {
     static let rotateRowSpacing: CGFloat = 4
     static let mainRowHeight: CGFloat = 28
     static let mainRowSpacing: CGFloat = 8
-    /// Đủ cho danh sách 5 công cụ hoặc trang Sắp xếp; nhiều hơn thì cuộn, popover không dài thêm.
-    static let maxContentHeight: CGFloat = 264
+    /// Đủ cho danh sách 6 công cụ hoặc trang Sắp xếp; nhiều hơn thì cuộn, popover không dài thêm.
+    static let maxContentHeight: CGFloat = 294
 
     private var rotatable: [DisplaySnapshot] { app.displays.filter(\.canRotate) }
 
@@ -104,6 +104,18 @@ struct ToolsSection: View {
                 active: app.isMirroring,
                 quickOff: { app.setMirroring(false) },
                 quickOffLabel: "Tắt phản chiếu"))
+        }
+        if app.canToggleBuiltIn {
+            let off = app.builtInDisabled != nil
+            let others = app.displays.filter { !$0.isBuiltIn }.map(Self.shortName).joined(separator: ", ")
+            list.append(ToolItem(
+                id: "builtin-off", title: "Tắt màn tích hợp", symbol: "laptopcomputer", activeSymbol: "laptopcomputer.slash",
+                status: off ? "Đang tắt · chỉ dùng \(others)" : "Bật · tắt để chỉ dùng màn ngoài",
+                help: "Tắt hẳn màn MacBook như khi gập máy, chỉ dùng màn ngoài. Rút màn ngoài hoặc thoát Lumina thì màn tích hợp tự bật lại.",
+                kind: .toggle(Binding(get: { app.builtInDisabled != nil }, set: { app.setBuiltInEnabled(!$0) })),
+                active: off,
+                quickOff: { app.setBuiltInEnabled(true) },
+                quickOffLabel: "Bật lại màn tích hợp"))
         }
         let rotatable = rotatable
         if MonitorPanel.canRotateAtAll, !rotatable.isEmpty {

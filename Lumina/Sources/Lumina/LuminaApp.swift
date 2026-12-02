@@ -106,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DevTools.expandTest()
                 return
             }
+            if args.contains("--builtin-off-test") {
+                DevTools.builtInOffTest()
+                return
+            }
             if args.contains("--tools-test") {
                 DevTools.toolsClickTest()
                 return
