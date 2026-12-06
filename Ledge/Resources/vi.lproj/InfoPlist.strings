@@ -1,0 +1,4 @@
+"NSDesktopFolderUsageDescription" = "Ledge đưa ảnh chụp màn hình mới và file mới trong các thư mục bạn chọn lên kệ.";
+"NSDocumentsFolderUsageDescription" = "Ledge đưa file mới trong các thư mục bạn chọn lên kệ.";
+"NSDownloadsFolderUsageDescription" = "Ledge đưa file vừa tải về lên kệ khi bạn theo dõi thư mục Tải về.";
+"NSAppleEventsUsageDescription" = "Ledge mở file bằng app bạn chọn.";

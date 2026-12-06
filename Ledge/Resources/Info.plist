@@ -8,11 +8,78 @@
     <key>CFBundleExecutable</key><string>Ledge</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>vi</string></array>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+
+    <!-- ledge://… cho Alfred, Raycast, Shortcuts, Share Extension, widget -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>com.hoanganh.ledge</string>
+            <key>CFBundleURLSchemes</key><array><string>ledge</string></array>
+        </dict>
+    </array>
+
+    <!-- Thả file lên icon ở Dock / "Open With" Ledge -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Files</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>None</string>
+            <key>LSItemContentTypes</key><array><string>public.item</string></array>
+        </dict>
+    </array>
+
+    <!-- Chuột phải › Services -->
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Add to Ledge</string></dict>
+            <key>NSMessage</key><string>addToLedge</string>
+            <key>NSPortName</key><string>Ledge</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key><array><string>public.item</string></array>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.file-url</string>
+                <string>public.utf8-plain-text</string>
+                <string>public.url</string>
+                <string>public.png</string>
+                <string>public.tiff</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Add to Last Ledge Shelf</string></dict>
+            <key>NSMessage</key><string>addToLastLedgeShelf</string>
+            <key>NSPortName</key><string>Ledge</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key><array><string>public.item</string></array>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.file-url</string>
+                <string>public.utf8-plain-text</string>
+                <string>public.url</string>
+                <string>public.png</string>
+                <string>public.tiff</string>
+            </array>
+        </dict>
+    </array>
+
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Ledge puts new screenshots and files from folders you choose on a shelf.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Ledge puts new files from folders you choose on a shelf.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Ledge puts new downloads on a shelf when you monitor the Downloads folder.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Ledge opens files with the app you choose.</string>
 </dict>
 </plist>

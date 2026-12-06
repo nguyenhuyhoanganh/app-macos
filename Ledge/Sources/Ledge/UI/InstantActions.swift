@@ -1,84 +1,62 @@
 import AppKit
 import SwiftUI
 
-enum InstantAction: String, CaseIterable, Identifiable {
-    case airDrop, zip, copy, reveal
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .airDrop: "AirDrop"
-        case .zip: "Zip"
-        case .copy: "Copy"
-        case .reveal: "Reveal"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .airDrop: "dot.radiowaves.up.forward"
-        case .zip: "doc.zipper"
-        case .copy: "doc.on.doc"
-        case .reveal: "folder"
-        }
-    }
-
-    @MainActor
-    func perform(on urls: [URL], shelf: Shelf) {
-        guard !urls.isEmpty else { return }
-        switch self {
-        case .airDrop:
-            NSApp.activate()
-            NSSharingService(named: .sendViaAirDrop)?.perform(withItems: urls)
-        case .copy:
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.writeObjects(urls as [NSURL])
-        case .reveal:
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
-        case .zip:
-            shelf.busy = "Compressing…"
-            Task.detached {
-                let result = try? Archiver.zip(urls)
-                await MainActor.run {
-                    shelf.busy = nil
-                    if let result { shelf.add([result]) } else { NSSound.beep() }
-                }
-            }
-        }
-    }
-}
-
 /// Hàng ô hành động dưới kệ: thả file lên một ô để chạy, hoặc bấm để chạy cho các mục trên kệ.
+/// Ô nào hiện là do người dùng chọn trong Settings › Actions.
 struct InstantActionsRow: View {
     @ObservedObject var shelf: Shelf
+    let actions: [ShelfAction]
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(InstantAction.allCases) { action in
+            ForEach(actions) { action in
                 ActionTile(action: action, shelf: shelf)
             }
         }
     }
 }
 
-private struct ActionTile: View {
-    let action: InstantAction
+/// Giữ ⌥ khi kệ đang được chọn: các hành động vừa dùng, bấm để chạy lại.
+struct RecentActionsRow: View {
     @ObservedObject var shelf: Shelf
+    let actions: [ShelfAction]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("Recent Actions"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+            HStack(spacing: 6) {
+                ForEach(actions) { action in
+                    ActionTile(action: action, shelf: shelf, acceptsDrops: false)
+                }
+            }
+        }
+    }
+}
+
+private struct ActionTile: View {
+    let action: ShelfAction
+    @ObservedObject var shelf: Shelf
+    var acceptsDrops = true
     @ViewState private var targeted = false
 
     var body: some View {
         Button {
-            action.perform(on: shelf.selectedOrAll.map(\.url), shelf: shelf)
+            Actions.run(action, on: shelf.selectedOrAll, shelf: shelf)
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: action.symbol)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.tint)
-                Text(action.title)
+                Text(action.tileTitle)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
+            .padding(.horizontal, 2)
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .contentShape(.rect(cornerRadius: 20))
@@ -89,10 +67,10 @@ private struct ActionTile: View {
         .scaleEffect(targeted ? 1.06 : 1)
         .animation(.spring(duration: 0.25), value: targeted)
         .help(action.title)
-        .onDrop(of: Drops.acceptedTypes, isTargeted: $targeted) { providers in
+        .onDrop(of: acceptsDrops ? Drops.acceptedTypes : [], isTargeted: $targeted) { providers in
             Task { @MainActor in
                 let urls = await Drops.urls(from: providers)
-                action.perform(on: urls, shelf: shelf)
+                Actions.run(action, urls: urls, shelf: shelf)
             }
             return true
         }

@@ -71,7 +71,9 @@ final class DragSourceView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .move, .link, .generic, .delete] : [.copy, .generic]
+        // "Luôn copy khi kéo ra": chỉ cho phép copy, Finder sẽ không chuyển file gốc đi.
+        guard context == .outsideApplication else { return [.copy, .generic] }
+        return Prefs.alwaysCopiesOut ? [.copy] : [.copy, .move, .link, .generic, .delete]
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,

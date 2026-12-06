@@ -1,4 +1,5 @@
 import AppKit
+import LedgeCore
 import SwiftUI
 
 @MainActor
@@ -7,9 +8,11 @@ protocol ShelfHost: AnyObject {
     func closeShelf()
     func toggleQuickLook()
     func dragEnded(urls: [URL], operation: NSDragOperation)
+    func dock(_ edge: ShelfSnapping.Edge?)
 }
 
-/// Kệ nổi: một khối kính chứa các file, phía dưới là hàng Instant Actions khi đang kéo thả.
+/// Kệ nổi: một khối kính chứa các file, phía dưới là hàng Instant Actions khi đang kéo thả
+/// (hoặc các hành động vừa dùng khi giữ ⌥).
 struct ShelfView: View {
     @ObservedObject var shelf: Shelf
     @ObservedObject var manager: ShelfManager
@@ -18,28 +21,42 @@ struct ShelfView: View {
 
     private var cardWidth: CGFloat { shelf.expanded ? 540 : 214 }
 
+    private var instant: [ShelfAction] { Actions.instant.prefix(5).map { $0 } }
+    private var recent: [ShelfAction] { Actions.recent.prefix(4).map { $0 } }
+
     private var showActions: Bool {
-        actionsPref && !shelf.expanded
+        actionsPref && !shelf.expanded && !instant.isEmpty && !showRecent
             && (manager.isDraggingFiles || shelf.actionsLingering || shelf.targeted)
     }
+    private var showRecent: Bool { shelf.optionHeld && !recent.isEmpty && !shelf.items.isEmpty }
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
             VStack(spacing: 10) {
                 card
                 if showActions {
-                    InstantActionsRow(shelf: shelf)
+                    InstantActionsRow(shelf: shelf, actions: instant)
                         .frame(width: cardWidth)
+                        .transition(.opacity.combined(with: .offset(y: -10)))
+                }
+                if showRecent {
+                    RecentActionsRow(shelf: shelf, actions: recent)
+                        .frame(width: max(cardWidth, 214))
                         .transition(.opacity.combined(with: .offset(y: -10)))
                 }
             }
         }
-        .padding(22)
+        .padding(ShelfSnapping.inset)
         .fixedSize()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { host?.resize(to: $0) }
         .animation(.smooth(duration: 0.28), value: showActions)
+        .animation(.smooth(duration: 0.2), value: showRecent)
         .animation(.smooth(duration: 0.32), value: shelf.expanded)
         .animation(.smooth(duration: 0.2), value: shelf.items.count)
+    }
+
+    private var glass: Glass {
+        shelf.color.map { .regular.tint($0.color.opacity(0.3)) } ?? .regular
     }
 
     private var card: some View {
@@ -57,24 +74,37 @@ struct ShelfView: View {
             if let busy = shelf.busy {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(busy).font(.system(size: 12, weight: .medium))
+                    Text(busy).font(.system(size: 12, weight: .medium)).multilineTextAlignment(.center)
                 }
+                .padding(10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.background.opacity(0.35), in: .rect(cornerRadius: 26))
             }
         }
+        .overlay(alignment: .bottom) {
+            if let notice = shelf.notice {
+                Text(notice)
+                    .font(.system(size: 11, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: shelf.notice)
         .overlay {
             RoundedRectangle(cornerRadius: 26)
                 .strokeBorder(Color.accentColor, lineWidth: 2)
                 .opacity(shelf.targeted ? 1 : 0)
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .glassEffect(glass, in: .rect(cornerRadius: 26))
         .onDrop(of: Drops.acceptedTypes, isTargeted: $shelf.targeted) { providers in
             Task { @MainActor in
                 let urls = await Drops.urls(from: providers)
                 guard !urls.isEmpty else { return }
-                shelf.add(urls)
-                shelf.lingerActions()
+                manager.received(urls, on: shelf)
             }
             return true
         }
@@ -82,17 +112,17 @@ struct ShelfView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            CircleButton(symbol: shelf.pinned ? "pin.fill" : "pin", active: shelf.pinned,
-                         help: shelf.pinned ? "Unpin shelf" : "Pin shelf (keep open when emptied)") {
+            CircleButton(symbol: shelf.pinned ? "pin.fill" : "pin", active: shelf.pinned, tint: shelf.color?.color,
+                         help: shelf.pinned ? L("Unpin shelf") : L("Pin shelf (keep open when emptied)")) {
                 shelf.pinned.toggle()
             }
             Spacer(minLength: 0)
-            Text(shelf.items.isEmpty ? "New shelf" : shelf.summary)
+            Text(shelf.items.isEmpty ? L("New Shelf") : shelf.summary)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            CircleButton(symbol: "xmark", help: "Close shelf") { host?.closeShelf() }
+            CircleButton(symbol: "xmark", help: L("Close shelf")) { host?.closeShelf() }
         }
         .frame(height: 26)
         .background {
@@ -105,6 +135,7 @@ struct ShelfView: View {
 struct CircleButton: View {
     let symbol: String
     var active = false
+    var tint: Color?
     var help: String
     let action: () -> Void
 
@@ -114,7 +145,7 @@ struct CircleButton: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(active ? Color.white : Color.secondary)
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(active ? Color.accentColor : Color.primary.opacity(0.08)))
+                .background(Circle().fill(active ? (tint ?? Color.accentColor) : Color.primary.opacity(0.08)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -134,15 +165,16 @@ private struct CollapsedShelf: View {
             VStack(spacing: 8) {
                 Image(systemName: "arrow.down.to.line")
                     .font(.system(size: 26, weight: .medium))
-                Text("Drop here").font(.system(size: 13, weight: .semibold))
+                Text(L("Drop here")).font(.system(size: 13, weight: .semibold))
             }
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(shelf.color?.color ?? Color.accentColor)
             .frame(maxWidth: .infinity)
             .frame(height: 160)
             .background {
                 RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(Color.accentColor.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                    .background(Color.accentColor.opacity(0.08), in: .rect(cornerRadius: 18))
+                    .strokeBorder((shelf.color?.color ?? Color.accentColor).opacity(0.8),
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .background((shelf.color?.color ?? Color.accentColor).opacity(0.08), in: .rect(cornerRadius: 18))
             }
         } else {
             VStack(spacing: 6) {
@@ -156,7 +188,7 @@ private struct CollapsedShelf: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .frame(minWidth: 24, minHeight: 24)
-                                .background(Capsule().fill(Color.accentColor))
+                                .background(Capsule().fill(shelf.color?.color ?? Color.accentColor))
                                 .padding(.trailing, 18)
                         }
                     }
@@ -166,10 +198,10 @@ private struct CollapsedShelf: View {
                             preview: { shelf.items.last.flatMap { Thumbnails.shared.cached($0.url) } },
                             onClick: { _ in shelf.expanded = true },
                             onDoubleClick: { shelf.expanded = true },
-                            menu: { ShelfMenus.shelfMenu(shelf, host: host) },
+                            menu: { ShelfMenus.itemMenu(shelf, items: shelf.items, host: host, wholeShelf: true) },
                             onEnded: { urls, op in host?.dragEnded(urls: urls, operation: op) }
                         )
-                        .help("Drag to move everything out · Click to expand")
+                        .help(L("Drag to move everything out · Click to expand"))
                     }
                 Text(shelf.displayName)
                     .font(.system(size: 13, weight: .semibold))
@@ -218,10 +250,10 @@ private struct ExpandedShelf: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                TextField("Shelf name", text: nameBinding)
+                TextField(L("Shelf name"), text: nameBinding)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15, weight: .bold))
-                Picker("Layout", selection: $shelf.layout) {
+                Picker(L("Layout"), selection: $shelf.layout) {
                     Image(systemName: "square.grid.2x2").tag(ShelfLayout.grid)
                     Image(systemName: "list.bullet").tag(ShelfLayout.list)
                 }
@@ -229,7 +261,7 @@ private struct ExpandedShelf: View {
                 .labelsHidden()
                 .frame(width: 80)
                 Menu {
-                    Picker("Sort By", selection: $shelf.sort) {
+                    Picker(L("Sort By"), selection: $shelf.sort) {
                         ForEach(ShelfSort.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
@@ -239,13 +271,13 @@ private struct ExpandedShelf: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Sort")
+                .help(L("Sort"))
                 ShareLink(items: shelf.selectedOrAll.map(\.url)) {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .buttonStyle(.borderless)
-                .help("Share")
-                CircleButton(symbol: "chevron.up", help: "Collapse") { shelf.expanded = false }
+                .help(L("Share"))
+                CircleButton(symbol: "chevron.up", help: L("Collapse")) { shelf.expanded = false }
             }
 
             ScrollView {
@@ -264,9 +296,10 @@ private struct ExpandedShelf: View {
             .frame(height: min(contentHeight, 390))
 
             HStack {
-                Text(shelf.selection.isEmpty ? shelf.summary : "\(shelf.items.count) items · \(shelf.selection.count) selected")
+                Text(shelf.selection.isEmpty ? shelf.summary
+                     : LF("%@ · %d selected", itemsLabel(shelf.items.count), shelf.selection.count))
                 Spacer()
-                Text("Space Quick Look · ⌫ Remove · drag out to move")
+                Text(L("Space Quick Look · ⌫ Remove · ⌥ Recent actions"))
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
@@ -310,11 +343,12 @@ private struct ExpandedShelf: View {
     }
 
     private func selectionBackground(_ item: ShelfItem, radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: radius)
-            .fill(isSelected(item) ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.04))
+        let tint = shelf.color?.color ?? Color.accentColor
+        return RoundedRectangle(cornerRadius: radius)
+            .fill(isSelected(item) ? tint.opacity(0.22) : Color.primary.opacity(0.04))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Color.accentColor.opacity(isSelected(item) ? 0.6 : 0), lineWidth: 1)
+                    .strokeBorder(tint.opacity(isSelected(item) ? 0.6 : 0), lineWidth: 1)
             }
     }
 
@@ -329,19 +363,11 @@ private struct ExpandedShelf: View {
                 isSelected(item) ? shelf.items.filter { shelf.selection.contains($0.id) }.map(\.url) : [item.url]
             },
             preview: { Thumbnails.shared.cached(item.url) },
-            onClick: { mods in
-                if mods.contains(.command) {
-                    if isSelected(item) { shelf.selection.remove(item.id) } else { shelf.selection.insert(item.id) }
-                } else if mods.contains(.shift) {
-                    shelf.selection.insert(item.id)
-                } else {
-                    shelf.selection = [item.id]
-                }
-            },
+            onClick: { mods in shelf.select(item, modifiers: mods) },
             onDoubleClick: { NSWorkspace.shared.open(item.url) },
             menu: {
                 if !isSelected(item) { shelf.selection = [item.id] }
-                return ShelfMenus.itemMenu(shelf, host: host)
+                return ShelfMenus.itemMenu(shelf, items: shelf.selectedOrAll, host: host, wholeShelf: false)
             },
             onEnded: { urls, op in host?.dragEnded(urls: urls, operation: op) }
         )

@@ -1,11 +1,13 @@
 import AppKit
+import Combine
+import LedgeCore
 import Quartz
 import SwiftUI
 
-/// Cửa sổ kệ: panel trong suốt, không viền, nổi trên mọi cửa sổ và mọi Space,
-/// không cướp focus của app đang dùng khi xuất hiện.
+/// Cửa sổ kệ: panel trong suốt, không viền, nổi trên mọi cửa sổ, không cướp focus khi xuất hiện.
 final class ShelfPanel: NSPanel {
     var keyHandler: ((NSEvent) -> Bool)?
+    var flagsHandler: ((NSEvent.ModifierFlags) -> Void)?
     weak var previewController: ShelfWindowController?
 
     init() {
@@ -14,7 +16,6 @@ final class ShelfPanel: NSPanel {
                    backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false
@@ -22,20 +23,36 @@ final class ShelfPanel: NSPanel {
         isReleasedWhenClosed = false
         becomesKeyOnlyIfNeeded = false
         animationBehavior = .utilityWindow
+        applySpaceBehavior()
+    }
+
+    func applySpaceBehavior() {
+        collectionBehavior = Prefs.isCurrentSpaceOnly
+            ? [.fullScreenAuxiliary, .ignoresCycle]
+            : [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// Kệ gắn mép được phép nằm một phần ngoài màn hình (chỉ ló một dải).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
     override func keyDown(with event: NSEvent) {
         if keyHandler?(event) != true { super.keyDown(with: event) }
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        flagsHandler?(event.modifierFlags)
+        super.flagsChanged(with: event)
+    }
+
     override func cancelOperation(_ sender: Any?) {
-        // Esc
-        _ = keyHandler?(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                         windowNumber: windowNumber, context: nil, characters: "\u{1b}",
-                                         charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: windowNumber, context: nil, characters: "\u{1b}",
+                                      charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+            _ = keyHandler?(esc)
+        }
     }
 
     // MARK: Quick Look (QLPreviewPanel tìm controller trong responder chain của cửa sổ key)
@@ -53,42 +70,69 @@ final class ShelfPanel: NSPanel {
     }
 }
 
-/// NSHostingView nhận luôn cú click đầu tiên khi panel chưa phải cửa sổ key.
-final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+/// NSHostingView nhận cú click đầu tiên khi panel chưa là cửa sổ key, và báo chuột vào/ra.
+final class ShelfHostingView<Content: View>: NSHostingView<Content> {
+    var onHover: ((Bool) -> Void)?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds.insetBy(dx: ShelfSnapping.inset, dy: ShelfSnapping.inset),
+                                       options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
 }
 
 @MainActor
-final class ShelfWindowController: NSObject, ShelfHost, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+final class ShelfWindowController: NSObject, ShelfHost, NSWindowDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     let shelf: Shelf
     let panel = ShelfPanel()
     private unowned let manager: ShelfManager
     private var previewURLs: [URL] = []
+    private var initialSize = CGSize(width: 258, height: 290)
+    /// Đang đặt khung bằng code (không coi là người dùng kéo kệ).
+    private var programmatic = 0
+    private var moveWatcher: Timer?
+    private var retractTask: Task<Void, Never>?
+    private var hovering = false
+    private var targetObserver: Any?
 
     init(shelf: Shelf, manager: ShelfManager) {
         self.shelf = shelf
         self.manager = manager
         super.init()
-        let hosting = FirstMouseHostingView(rootView: ShelfView(shelf: shelf, manager: manager, host: nil))
+        let hosting = ShelfHostingView(rootView: ShelfView(shelf: shelf, manager: manager, host: nil))
         hosting.rootView = ShelfView(shelf: shelf, manager: manager, host: self)
         // Đo kích thước tự nhiên khi hosting view còn tự co giãn, rồi tắt đi:
-        // từ đó cửa sổ đổi cỡ qua `resize(to:)` (giữ mép trên cố định).
+        // từ đó cửa sổ đổi cỡ qua `resize(to:)`.
         let natural = hosting.fittingSize
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
+        hosting.onHover = { [weak self] inside in self?.hoverChanged(inside) }
         panel.contentView = hosting
-        initialSize = natural.width > 1 ? natural : CGSize(width: 258, height: 290)
-        panel.setContentSize(initialSize)
+        if natural.width > 1 { initialSize = natural }
+        setFrame(NSRect(origin: .zero, size: initialSize))
+        panel.delegate = self
         panel.previewController = self
         panel.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
+        panel.flagsHandler = { [weak self] flags in
+            self?.shelf.optionHeld = flags.intersection(.deviceIndependentFlagsMask) == .option
+        }
+        // Kéo file tới dải ló ra của kệ đang thu → trượt ra để thả.
+        targetObserver = shelf.$targeted.sink { [weak self] targeted in
+            guard targeted else { return }
+            Task { @MainActor in self?.reveal() }
+        }
     }
 
-    /// Kích thước tự nhiên của nội dung lúc tạo (dùng để đặt vị trí trước khi hiện).
-    private var initialSize = CGSize(width: 258, height: 290)
     var fittingSize: CGSize { initialSize }
 
     func show(at frame: NSRect) {
-        panel.setFrame(frame, display: false)
+        setFrame(frame)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -97,24 +141,60 @@ final class ShelfWindowController: NSObject, ShelfHost, QLPreviewPanelDataSource
         }
     }
 
+    private var visibleFrame: NSRect {
+        (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func setFrame(_ frame: NSRect, animate: Bool = false) {
+        programmatic += 1
+        if animate {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.25
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(frame, display: true)
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated { self?.programmatic -= 1 }
+            })
+        } else {
+            panel.setFrame(frame, display: true)
+            programmatic -= 1
+        }
+    }
+
     // MARK: ShelfHost
 
-    /// Giữ nguyên mép trên-trái khi nội dung đổi kích thước (mở rộng, hiện Instant Actions…).
+    /// Giữ mép trên (và mép đang gắn) cố định khi nội dung đổi kích thước.
     func resize(to size: CGSize) {
         let old = panel.frame
         guard abs(old.width - size.width) > 0.5 || abs(old.height - size.height) > 0.5 else { return }
         var frame = NSRect(x: old.minX, y: old.maxY - size.height, width: size.width, height: size.height)
-        if let visible = panel.screen?.visibleFrame {
-            frame.origin.x = min(max(frame.minX, visible.minX - 20), visible.maxX - frame.width + 20)
-            frame.origin.y = max(frame.minY, visible.minY - 20)
+        if shelf.dockEdge == .right { frame.origin.x = old.maxX - size.width }
+        if shelf.dockEdge == nil {
+            let v = visibleFrame
+            frame.origin.x = min(max(frame.minX, v.minX - ShelfSnapping.inset), v.maxX - frame.width + ShelfSnapping.inset)
         }
-        panel.setFrame(frame, display: true)
+        frame.origin.y = max(frame.minY, visibleFrame.minY - ShelfSnapping.inset)
+        setFrame(frame)
     }
 
     func closeShelf() { manager.close(shelf) }
 
     func dragEnded(urls: [URL], operation: NSDragOperation) {
-        manager.dragEnded(from: shelf)
+        manager.dragEnded(from: shelf, operation: operation)
+    }
+
+    func dock(_ edge: ShelfSnapping.Edge?) {
+        shelf.dockEdge = edge
+        shelf.retracted = false
+        guard let edge else { return }
+        setFrame(ShelfSnapping.revealed(panel.frame, edge: edge, visible: visibleFrame), animate: true)
+    }
+
+    /// Kệ tự lùi sang mép gần nhất sau lần thả đầu tiên.
+    func moveAside() {
+        let edge = ShelfSnapping.nearestEdge(of: panel.frame, in: visibleFrame)
+        dock(edge)
+        scheduleRetract(after: 0.9, force: true)
     }
 
     func toggleQuickLook() {
@@ -132,22 +212,94 @@ final class ShelfWindowController: NSObject, ShelfHost, QLPreviewPanelDataSource
         ql.makeKeyAndOrderFront(nil)
     }
 
+    // MARK: Gắn mép, thu vào / trượt ra
+
+    private func hoverChanged(_ inside: Bool) {
+        hovering = inside
+        if inside { reveal() } else { scheduleRetract(after: 0.8) }
+    }
+
+    private func reveal() {
+        retractTask?.cancel()
+        guard let edge = shelf.dockEdge, shelf.retracted else { return }
+        shelf.retracted = false
+        setFrame(ShelfSnapping.revealed(panel.frame, edge: edge, visible: visibleFrame), animate: true)
+    }
+
+    private func scheduleRetract(after delay: Double, force: Bool = false) {
+        retractTask?.cancel()
+        guard shelf.dockEdge != nil else { return }
+        retractTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.retract(force: force)
+        }
+    }
+
+    private func retract(force: Bool) {
+        guard let edge = shelf.dockEdge, !shelf.retracted, !shelf.targeted, shelf.busy == nil else { return }
+        if !force && (hovering || panel.isKeyWindow && shelf.expanded) { return }
+        shelf.retracted = true
+        shelf.expanded = false
+        setFrame(ShelfSnapping.retracted(panel.frame, edge: edge, visible: visibleFrame), animate: true)
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowDidMove(_ notification: Notification) {
+        guard programmatic == 0, moveWatcher == nil else { return }
+        // Người dùng đang kéo kệ: chờ nhả chuột rồi mới hít/căn hàng.
+        moveWatcher = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                timer.invalidate()
+                self?.moveWatcher = nil
+                self?.finishUserMove()
+            }
+        }
+    }
+
+    private func finishUserMove() {
+        shelf.retracted = false
+        guard Prefs.isSnapping, !NSEvent.modifierFlags.contains(.command) else {
+            shelf.dockEdge = nil
+            return
+        }
+        let others = manager.controllers.filter { $0 !== self }.map(\.panel.frame)
+        let result = ShelfSnapping.snap(panel.frame, visible: visibleFrame, others: others)
+        shelf.dockEdge = result.edge
+        if result.frame != panel.frame { setFrame(result.frame, animate: true) }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        manager.markActive(shelf)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        shelf.optionHeld = false
+        if !hovering { scheduleRetract(after: 0.8) }
+    }
+
     // MARK: Bàn phím (khi kệ là cửa sổ key)
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        let combo = KeyCombo(keyCode: event.keyCode, modifiers: event.modifierFlags.keyModifiers)
+        if let id = ShortcutStore.shelfShortcuts.first(where: { $0.value == combo })?.key, let action = Actions.action(id) {
+            Actions.run(action, on: shelf.selectedOrAll, shelf: shelf)
+            return true
+        }
         let cmd = event.modifierFlags.contains(.command)
         switch event.keyCode {
         case 49: // Space
             toggleQuickLook()
         case 51, 117: // Delete, Forward Delete
-            let ids = shelf.selection.isEmpty ? [] : shelf.selection
-            shelf.remove(ids: ids)
+            shelf.remove(ids: shelf.selection)
         case 53: // Esc
             if shelf.expanded { shelf.expanded = false } else { panel.resignKey() }
         case 0 where cmd: // ⌘A
-            shelf.selection = Set(shelf.items.map(\.id))
+            shelf.selectAll()
         case 8 where cmd: // ⌘C
-            InstantAction.copy.perform(on: shelf.selectedOrAll.map(\.url), shelf: shelf)
+            if let copy = Actions.action("copy") { Actions.run(copy, on: shelf.selectedOrAll, shelf: shelf) }
         case 13 where cmd: // ⌘W
             closeShelf()
         case 16 where cmd: // ⌘Y

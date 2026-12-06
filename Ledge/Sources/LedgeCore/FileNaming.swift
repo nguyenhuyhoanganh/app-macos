@@ -21,8 +21,9 @@ public enum FileNaming {
         return cleaned.isEmpty ? "Untitled" : String(cleaned.prefix(120))
     }
 
-    public static func summary(count: Int, bytes: Int64?) -> String {
-        let items = count == 1 ? "1 item" : "\(count) items"
+    public static func summary(count: Int, bytes: Int64?,
+                               items label: (Int) -> String = { $0 == 1 ? "1 item" : "\($0) items" }) -> String {
+        let items = label(count)
         guard let bytes, bytes > 0 else { return items }
         return items + " · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
