@@ -72,11 +72,11 @@ Cùng cơ chế với Dropover (global monitor `leftMouseDragged` + `changeCount
 
 | Icon app | Icon thanh menu |
 |---|---|
-| <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt=""> | Hai quyển vở nghiêng chéo nhau, nét mảnh, ảnh template |
+| <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt=""> | Cùng hình, một màu (ảnh template), tự đổi theo thanh menu sáng/tối |
 
-Hai quyển vở kính đè lên nhau như biểu tượng copy: quyển sau xanh, quyển trước trắng mờ có gáy và khoen.
+Hình vuông viền liền là cái kệ, cục vuông nhỏ ở góc trên bên trái là thứ bạn vừa đặt lên. Khung nằm đúng tâm; cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
 
-- `scripts/make-icon.swift`: nguồn của icon, vẽ bằng CoreGraphics, xuất `Resources/AppIcon.icns` và PNG các cỡ. Đổi icon: sửa file đó rồi chạy `swift scripts/make-icon.swift`.
+- `scripts/make-icon.swift`: nguồn của icon, vẽ bằng CoreGraphics, xuất `Resources/AppIcon.icns`, PNG các cỡ và icon cho Alfred, Raycast. Đổi icon: sửa file đó rồi chạy `swift scripts/make-icon.swift`.
 - `Resources/AppIcon.icns`: icon đóng vào app (đã commit sẵn, build không cần sinh lại).
 - Icon thanh menu vẽ bằng code trong `Sources/Ledge/System/MenuBarIcon.swift`, cùng hình học với icon app.
 

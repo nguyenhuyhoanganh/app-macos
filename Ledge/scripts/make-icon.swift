@@ -1,7 +1,7 @@
 #!/usr/bin/env swift
-// Vẽ icon Ledge (hai quyển vở kính đè chéo nhau) bằng CoreGraphics, xuất Resources/AppIcon.icns
-// và PNG các cỡ vào Resources/Icons/. Hình học khớp artboard "App icon" trên canvas thiết kế
-// (hệ toạ độ 1024×1024, gốc trên-trái).
+// Vẽ icon Ledge (hình vuông viền liền, một cục vuông nhỏ ở góc trên-trái) bằng CoreGraphics, xuất
+// Resources/AppIcon.icns, PNG các cỡ vào Resources/Icons/ và icon cho Alfred, Raycast.
+// Hình vuông có tâm ở (512, 512); cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
 // Chạy: swift scripts/make-icon.swift
 import AppKit
 import Foundation
@@ -9,106 +9,107 @@ import Foundation
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let resources = root.appendingPathComponent("Resources")
 let iconsDir = resources.appendingPathComponent("Icons")
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
 
-func gradient(_ stops: [(CGColor, CGFloat)]) -> CGGradient {
-    CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-               colors: stops.map(\.0) as CFArray, locations: stops.map(\.1))!
+/// Hình vuông bo góc, tâm ở giữa icon.
+func square(_ side: CGFloat, _ radius: CGFloat) -> CGPath {
+    CGPath(roundedRect: CGRect(x: 512 - side / 2, y: 512 - side / 2, width: side, height: side),
+           cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
-func rounded(_ r: CGRect, _ radius: CGFloat) -> CGPath {
-    CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+/// Khung vuông viền liền và cục vuông nhỏ nằm bên trong, sát góc trên-trái.
+struct Mark {
+    var side: CGFloat, line: CGFloat, radius: CGFloat
+    /// Khoảng hở từ mép trong của khung tới cục vuông, đều nhau ở cạnh trên và cạnh trái.
+    var gap: CGFloat
+    var block: CGFloat, blockRadius: CGFloat
+
+    var frame: CGPath {
+        let path = CGMutablePath()
+        path.addPath(square(side, radius))
+        path.addPath(square(side - 2 * line, max(radius - line, 0)))
+        return path // tô theo luật chẵn-lẻ: chỉ còn phần viền
+    }
+
+    var blockPath: CGPath {
+        let at = 512 - side / 2 + line + gap
+        return CGPath(roundedRect: CGRect(x: at, y: at, width: block, height: block),
+                      cornerWidth: blockRadius, cornerHeight: blockRadius, transform: nil)
+    }
+
+    /// Cỡ theo ảnh. 16 px: viền 1, hở 1, cục 3. 32 px: viền 1, hở 2, cục 6.
+    static func fitting(_ size: CGFloat) -> Mark {
+        let px = 1024 / size
+        switch size {
+        case ...16: return Mark(side: 10 * px, line: px, radius: 2 * px, gap: px, block: 3 * px, blockRadius: 0)
+        case ...32: return Mark(side: 20 * px, line: px, radius: 5 * px, gap: 2 * px, block: 6 * px, blockRadius: px)
+        default: return Mark(side: 600, line: 28, radius: 148, gap: 60, block: 178, blockRadius: 50)
+        }
+    }
 }
+
+struct Style {
+    var plateTop: UInt32, plateBottom: UInt32, line: UInt32, blockTop: UInt32, blockBottom: UInt32, lineShadow: CGFloat
+}
+let style = Style(plateTop: 0x5B8CFF, plateBottom: 0x2B45E0, line: 0xFFFFFF, blockTop: 0xFFD75E, blockBottom: 0xFFB020, lineShadow: 0.30)
 
 func drawIcon(in ctx: CGContext, size: CGFloat) {
-    ctx.saveGState()
-    // Lật về toạ độ gốc trên-trái, đơn vị 1024.
+    let k = size / 1024
     ctx.translateBy(x: 0, y: size)
-    ctx.scaleBy(x: size / 1024, y: -size / 1024)
+    ctx.scaleBy(x: k, y: -k)
 
-    // Nền squircle sáng, có bóng đổ nhẹ.
-    let plate = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 185)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: color(0x1B2A5A, 0.28))
-    ctx.addPath(plate); ctx.setFillColor(color(0xE9EDF8)); ctx.fillPath()
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.addPath(plate); ctx.clip()
-    ctx.drawLinearGradient(gradient([(color(0xF7F9FF), 0), (color(0xD9E0F2), 1)]),
-                           start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
-    ctx.restoreGState()
-    ctx.addPath(plate); ctx.setStrokeColor(color(0xFFFFFF)); ctx.setLineWidth(3); ctx.strokePath()
-
-    // Quyển phía sau: xanh, nghiêng 8°.
-    ctx.saveGState()
-    ctx.translateBy(x: 600, y: 430); ctx.rotate(by: 8 * .pi / 180); ctx.translateBy(x: -600, y: -430)
-    let back = rounded(CGRect(x: 440, y: 230, width: 320, height: 410), 44)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 24, color: color(0x1B2A5A, 0.18))
-    ctx.addPath(back); ctx.setFillColor(color(0x4A7DFF)); ctx.fillPath()
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.addPath(back); ctx.clip()
-    ctx.drawLinearGradient(gradient([(color(0x5AA2FF), 0), (color(0x3B5BFF), 1)]),
-                           start: CGPoint(x: 440, y: 230), end: CGPoint(x: 760, y: 640), options: [])
-    ctx.setFillColor(color(0x000000, 0.10)); ctx.fill(CGRect(x: 470, y: 230, width: 34, height: 410))
-    // Vệt sáng kính phía trên.
-    ctx.drawLinearGradient(gradient([(color(0xFFFFFF, 0.35), 0), (color(0xFFFFFF, 0), 1)]),
-                           start: CGPoint(x: 600, y: 230), end: CGPoint(x: 600, y: 380), options: [])
-    ctx.restoreGState()
-    ctx.addPath(back); ctx.setStrokeColor(color(0xFFFFFF, 0.65)); ctx.setLineWidth(6); ctx.strokePath()
-    ctx.restoreGState()
-
-    // Quyển phía trước: kính mờ trắng, đổ bóng lên quyển sau.
-    let front = rounded(CGRect(x: 282, y: 370, width: 340, height: 436), 46)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 8, height: 22), blur: 36, color: color(0x1B2A5A, 0.26))
-    ctx.addPath(front); ctx.setFillColor(color(0xF4F6FC, 0.9)); ctx.fillPath()
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.addPath(front); ctx.clip()
-    ctx.drawLinearGradient(gradient([(color(0xFFFFFF, 0.95), 0), (color(0xEEF2FB, 0.82), 1)]),
-                           start: CGPoint(x: 452, y: 370), end: CGPoint(x: 452, y: 806), options: [])
-    ctx.restoreGState()
-    ctx.addPath(front); ctx.setStrokeColor(color(0xFFFFFF)); ctx.setLineWidth(5); ctx.strokePath()
-
-    // Gáy vở và các khoen.
-    ctx.setLineCap(.round)
-    ctx.setStrokeColor(color(0xC5CDE2)); ctx.setLineWidth(5)
-    ctx.move(to: CGPoint(x: 330, y: 372)); ctx.addLine(to: CGPoint(x: 330, y: 804)); ctx.strokePath()
-    ctx.setStrokeColor(color(0x7E8AA8)); ctx.setLineWidth(14)
-    for y in stride(from: 440, through: 760, by: 80) {
-        ctx.move(to: CGPoint(x: 262, y: y)); ctx.addLine(to: CGPoint(x: 318, y: y))
+    func fill(_ path: CGPath, _ c: CGColor) { ctx.addPath(path); ctx.setFillColor(c); ctx.fillPath() }
+    func fill(_ path: CGPath, top: CGColor, bottom: CGColor) {
+        let b = path.boundingBox
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        ctx.drawLinearGradient(CGGradient(colorsSpace: sRGB, colors: [top, bottom] as CFArray, locations: [0, 1])!,
+                               start: CGPoint(x: b.midX, y: b.minY), end: CGPoint(x: b.midX, y: b.maxY), options: [])
+        ctx.restoreGState()
     }
-    ctx.strokePath()
-
-    // Ba dòng chữ.
-    ctx.setStrokeColor(color(0x4C7BFF, 0.85)); ctx.setLineWidth(16)
-    for (y, w) in [(470, 170), (540, 200), (610, 140)] as [(CGFloat, CGFloat)] {
-        ctx.move(to: CGPoint(x: 380, y: y)); ctx.addLine(to: CGPoint(x: 380 + w, y: y))
+    /// Bóng đổ xuống dưới. Offset và blur của CoreGraphics không theo CTM nên tự nhân tỉ lệ.
+    func shadowed(_ path: CGPath, _ c: CGColor, drop: CGFloat, blur: CGFloat, shadow: CGColor) {
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -drop * k), blur: blur * k, color: shadow)
+        fill(path, c)
+        ctx.restoreGState()
     }
-    ctx.strokePath()
+    /// Viền phản sáng phía trong, sáng ở trên và mờ dần xuống dưới.
+    func rim(_ path: CGPath, width: CGFloat, top: CGFloat, bottom: CGFloat) {
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        fill(path.copy(strokingWithWidth: width * 2, lineCap: .butt, lineJoin: .round, miterLimit: 1),
+             top: color(0xFFFFFF, top), bottom: color(0xFFFFFF, bottom))
+        ctx.restoreGState()
+    }
 
-    // Phản sáng mép trên quyển trước.
-    ctx.setStrokeColor(color(0xFFFFFF, 0.9)); ctx.setLineWidth(8)
-    ctx.move(to: CGPoint(x: 300, y: 392))
-    ctx.addCurve(to: CGPoint(x: 600, y: 392), control1: CGPoint(x: 340, y: 378), control2: CGPoint(x: 500, y: 378))
-    ctx.strokePath()
+    // Nền.
+    let plate = square(824, 186)
+    shadowed(plate, color(style.plateBottom), drop: 14, blur: 30, shadow: color(0x0B1640, 0.30))
+    fill(plate, top: color(style.plateTop), bottom: color(style.plateBottom))
+    rim(plate, width: 5, top: 0.75, bottom: 0.10)
+
+    let mark = Mark.fitting(size)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -8 * k), blur: 20 * k, color: color(0x0A1550, style.lineShadow))
+    ctx.setFillColor(color(style.line))
+    ctx.addPath(mark.frame); ctx.fillPath(using: .evenOdd)
     ctx.restoreGState()
+
+    shadowed(mark.blockPath, color(style.blockBottom), drop: 8, blur: 20, shadow: color(0x0A1550, style.lineShadow))
+    fill(mark.blockPath, top: color(style.blockTop), bottom: color(style.blockBottom))
 }
 
 func png(size: Int) -> Data {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
-                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                               bytesPerRow: 0, bitsPerPixel: 0)!
-    let gc = NSGraphicsContext(bitmapImageRep: rep)!
-    drawIcon(in: gc.cgContext, size: CGFloat(size))
-    gc.flushGraphics()
-    return rep.representation(using: .png, properties: [:])!
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    drawIcon(in: ctx, size: CGFloat(size))
+    return NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
 }
 
 let fm = FileManager.default
@@ -122,9 +123,13 @@ for base in [16, 32, 128, 256, 512] {
 for size in [16, 32, 64, 128, 256, 1024] {
     try png(size: size).write(to: iconsDir.appendingPathComponent("AppIcon-\(size).png"))
 }
+try png(size: 256).write(to: root.appendingPathComponent("Integrations/Alfred/icon.png"))
+try png(size: 64).write(to: root.appendingPathComponent("Integrations/Raycast/ledge.png"))
+
 let p = Process()
 p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 p.arguments = ["-c", "icns", iconset.path, "-o", resources.appendingPathComponent("AppIcon.icns").path]
-try p.run(); p.waitUntilExit()
+try p.run()
+p.waitUntilExit()
 try? fm.removeItem(at: iconset)
 print(p.terminationStatus == 0 ? "Wrote Resources/AppIcon.icns" : "iconutil failed")
