@@ -478,3 +478,28 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
         #expect(try JSONDecoder().decode([DisabledDisplay].self, from: data) == [mac])
     }
 }
+
+@Suite struct IconClickTests {
+    let icon = CGPoint(x: 1040, y: 965)
+
+    @Test func clickOnIconThatJustClosedThePopoverDoesNotReopenIt() {
+        var c = IconClick()
+        c.popoverAutoClosed(at: 10, mouse: icon)                     // nhấn xuống: coi là bấm ra ngoài → đóng
+        let sameClick = c.shouldOpen(at: 10.12, mouse: icon)         // nhả ra: vẫn là cú bấm đó
+        let nextClick = c.shouldOpen(at: 10.5, mouse: icon)          // cú bấm kế tiếp thì mở
+        #expect(!sameClick)
+        #expect(nextClick)
+    }
+    @Test func clickOutsideThenIconStillOpens() {
+        var c = IconClick()
+        c.popoverAutoClosed(at: 10, mouse: CGPoint(x: 300, y: 400))  // bấm ra chỗ khác
+        let opens = c.shouldOpen(at: 10.4, mouse: icon)
+        #expect(opens)
+    }
+    @Test func oldAutoCloseIsForgotten() {
+        var c = IconClick()
+        c.popoverAutoClosed(at: 10, mouse: icon)
+        let opens = c.shouldOpen(at: 12, mouse: icon)
+        #expect(opens)
+    }
+}

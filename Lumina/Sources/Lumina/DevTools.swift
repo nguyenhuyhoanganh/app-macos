@@ -922,3 +922,28 @@ extension DevTools {
     }
 }
 
+
+extension DevTools {
+    /// Icon menu bar là công tắc: bấm mở, bấm nữa đóng. Giả lập đúng thứ tự hệ thống gửi khi popover đang mở:
+    /// nhấn chuột (popover tự đóng vì "bấm ra ngoài") rồi nhả chuột (nút icon chạy).
+    static func iconToggleTest() {
+        guard let c = AppDelegate.statusItem else { exit(2) }
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print((ok ? "✓ " : "✗ ") + name)
+            if !ok { failures += 1 }
+        }
+        let steps: [(Double, () -> Void)] = [
+            (1.0, { c.clickIconForTesting() }),
+            (1.5, { check("bấm icon → mở", c.isShown); c.clickIconForTesting() }),
+            (2.0, { check("bấm lần nữa → đóng, không nháy mở lại", !c.isShown); c.clickIconForTesting() }),
+            (2.5, { check("bấm tiếp → mở", c.isShown); c.clickIconForTesting() }),
+            (3.0, { check("bấm tiếp → đóng", !c.isShown)
+                    print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+                    exit(failures == 0 ? 0 : 1) }),
+        ]
+        for (t, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { step() } }
+        }
+    }
+}

@@ -106,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DevTools.expandTest()
                 return
             }
+            if args.contains("--icon-test") {
+                DevTools.iconToggleTest()
+                return
+            }
             if args.contains("--builtin-off-test") {
                 DevTools.builtInOffTest()
                 return

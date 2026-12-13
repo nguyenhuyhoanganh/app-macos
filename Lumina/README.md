@@ -66,7 +66,7 @@ Build, cài vào `/Applications` (thay bản cũ) rồi mở:
 scripts/bundle.sh --install && open /Applications/Lumina.app
 ```
 
-Chạy test logic (61 test):
+Chạy test logic (64 test):
 
 ```bash
 scripts/test.sh
@@ -76,6 +76,7 @@ Kiểm tra trên máy thật (cần một màn ngoài; mọi thay đổi đượ
 
 ```bash
 build/Lumina.app/Contents/MacOS/Lumina --tools-test    # bấm thật vào mục Công cụ, xoay, HiDPI, tỉ lệ, màn chính, phản chiếu
+build/Lumina.app/Contents/MacOS/Lumina --icon-test     # bấm icon menu bar: mở ↔ đóng, không nháy mở lại
 build/Lumina.app/Contents/MacOS/Lumina --window-test   # cửa sổ ↔ popover đồng bộ
 build/Lumina.app/Contents/MacOS/Lumina --builtin-off-test   # tắt màn tích hợp: vẫn tắt khi popover đóng, bật lại bằng icon và từ cửa sổ, giả lập ngủ dậy
 build/Lumina.app/Contents/MacOS/Lumina --fit-test      # popover vừa màn tích hợp khi mở hết

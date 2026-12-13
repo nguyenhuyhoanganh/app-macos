@@ -66,6 +66,7 @@ final class StatusItemController: NSObject {
     /// (bản trên màn tích hợp có thể bị tai thỏ che) và có thể tạo lại các bản này khi đổi cấu hình.
     private var anchorDisplay: CGDirectDisplayID?
     private var outsideClickMonitor: Any?
+    private var iconClick = IconClick()
     private var repositionWork: DispatchWorkItem?
 
     init(app: AppState) {
@@ -112,7 +113,11 @@ final class StatusItemController: NSObject {
     // MARK: Mở / đóng
 
     @objc private func togglePanel(_ sender: Any?) {
-        if panel.isVisible { close() } else { open(on: Self.displayUnderMouse()) }
+        if panel.isVisible {
+            close()
+        } else if iconClick.shouldOpen(at: ProcessInfo.processInfo.systemUptime, mouse: NSEvent.mouseLocation) {
+            open(on: Self.displayUnderMouse())
+        }
     }
 
     /// Màn có con trỏ = màn có menu bar vừa được bấm. Không lấy theo cửa sổ của sự kiện: cửa sổ icon
@@ -130,8 +135,15 @@ final class StatusItemController: NSObject {
         panel.makeKey()
         statusItem.button?.highlight(true)
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+            MainActor.assumeIsolated { self?.autoClose() }
         }
+    }
+
+    /// Đóng vì người dùng bấm ra ngoài hoặc panel mất focus (không phải vì bấm nút icon).
+    private func autoClose() {
+        guard panel.isVisible else { return }
+        iconClick.popoverAutoClosed(at: ProcessInfo.processInfo.systemUptime, mouse: NSEvent.mouseLocation)
+        close()
     }
 
     /// Mở lại app từ Finder/Launchpad: hiện popover dưới icon trên màn đang có con trỏ.
@@ -164,7 +176,7 @@ final class StatusItemController: NSObject {
             return
         }
         // Bấm vào app khác thì đóng, như popover hệ thống. Thanh đếm ngược vẫn chạy trong AppState.
-        close()
+        autoClose()
     }
 
     // MARK: Neo vị trí
@@ -258,6 +270,12 @@ final class StatusItemController: NSObject {
     var panelScreenFrame: NSRect? { currentAnchor()?.screen.visibleFrame }
     func openOnExternalForTesting(builtIn: Bool = false) {
         open(on: NSScreen.screens.compactMap(\.displayID).first { (CGDisplayIsBuiltin($0) != 0) == builtIn })
+    }
+
+    /// Một cú bấm vào icon: nhấn (hệ thống báo "bấm ra ngoài" nếu popover đang mở) rồi nhả.
+    func clickIconForTesting() {
+        if panel.isVisible { autoClose() }
+        togglePanel(nil)
     }
 }
 
