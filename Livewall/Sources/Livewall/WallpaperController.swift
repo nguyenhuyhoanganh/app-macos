@@ -60,6 +60,7 @@ final class WallpaperController {
 
     init(displayKey: String, frame: CGRect) {
         self.displayKey = displayKey
+        let frame = Self.windowFrame(on: frame)
         window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
@@ -166,8 +167,15 @@ final class WallpaperController {
         window.orderBack(nil)
     }
 
+    /// macOS colours the menu bar, and the gradient behind it, to suit the desktop picture,
+    /// but stops following the picture once a window hides all of it. That leaves a white
+    /// band over a dark video, so one point stays uncovered, out of sight behind the menu bar.
+    private static func windowFrame(on screen: CGRect) -> CGRect {
+        CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: screen.height - 1)
+    }
+
     func move(to frame: CGRect) {
-        window.setFrame(frame, display: true)
+        window.setFrame(Self.windowFrame(on: frame), display: true)
         if let stage { layOut(stage) }
     }
 
