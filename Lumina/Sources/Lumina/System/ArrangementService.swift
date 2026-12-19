@@ -34,7 +34,11 @@ struct ArrangementService {
     func makeMain(_ display: CGDirectDisplayID, in displays: [DisplaySnapshot]) throws {
         let layout = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.bounds) })
         guard layout[display] != nil else { throw LuminaError.modeUnavailable }
-        let origins = ArrangementPlanner.normalize(layout, main: display)
+        try setOrigins(ArrangementPlanner.normalize(layout, main: display))
+    }
+
+    /// Đặt vị trí từng màn trong một lần cấu hình (màn ở (0,0) là màn chính).
+    func setOrigins(_ origins: [UInt32: CGPoint]) throws {
         var config: CGDisplayConfigRef?
         var err = CGBeginDisplayConfiguration(&config)
         guard err == .success, let config else { throw LuminaError.configuration(err) }

@@ -73,12 +73,10 @@ struct ToolsSection: View {
         ]
         if app.canSyncBrightness, let source = app.syncSource {
             var nits = app.nits(for: source).map { "≈ \(Int($0.rounded())) nit" } ?? ""
-            // Màn phụ không theo kịp (sáng/tối hơn mức nó làm được): ghi rõ, màn chuẩn vẫn kéo tiếp được.
-            if app.brightnessSync, let capped = app.displays.first(where: { app.syncLimit(for: $0) != .none }) {
-                let p = app.profile(for: capped)
-                nits += app.syncLimit(for: capped) == .atMax
-                    ? " · \(Self.shortName(capped)) kịch \(Int(p.maxNits))"
-                    : " · \(Self.shortName(capped)) tối nhất \(Int(p.minNits))"
+            // Màn phụ không sáng bằng được (tối hơn thì nó làm tối phần mềm nên luôn theo kịp): ghi rõ,
+            // màn chuẩn vẫn kéo tiếp được.
+            if app.brightnessSync, let capped = app.displays.first(where: { app.syncLimit(for: $0) == .atMax }) {
+                nits += " · \(Self.shortName(capped)) kịch \(Int(app.profile(for: capped).maxNits))"
             }
             list.insert(ToolItem(
                 id: "sync", title: "Đồng bộ độ sáng", symbol: "sun.max", activeSymbol: "sun.max.fill",

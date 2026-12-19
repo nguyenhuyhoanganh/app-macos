@@ -98,15 +98,22 @@ struct DisplayCardView: View {
                 case .hardware: Chip(text: "Phần cứng", prominent: true)
                 case .software: Chip(text: "Phần mềm")
                 }
+                if state.isDimmedInSoftware && state.kind != .software {
+                    Chip(text: "Tối thêm")
+                        .help("Dưới mức đèn nền thấp nhất: làm tối thêm bằng phần mềm (như BetterDisplay)")
+                }
+                if state.isBoosted {
+                    Chip(text: "Tăng sáng", prominent: true)
+                        .help("Trên 100%: tăng sáng bằng EDR (như Brightness Upscaling của BetterDisplay)")
+                }
                 if app.brightnessSync, let nits = app.nits(for: display) {
-                    let limit = app.syncLimit(for: display)
-                    Text("≈ \(Int(nits.rounded())) nit" + (limit == .atMax ? " · kịch max" : limit == .atMin ? " · tối nhất" : ""))
+                    Text("≈ \(Int(nits.rounded())) nit" + (app.syncLimit(for: display) == .atMax ? " · kịch max" : ""))
                         .monospacedDigit().foregroundStyle(.secondary)
                         .help(display.id == app.syncSource?.id ? "Màn chuẩn của Đồng bộ độ sáng"
                                                                : "Đang đồng bộ theo \(app.syncSource.map(ToolsSection.shortName) ?? "màn chuẩn")")
                 }
-                Text("\(Int((brightness * 100).rounded()))%")
-                    .monospacedDigit().frame(width: 36, alignment: .trailing)
+                Text("\(state.percent(at: brightness))%")
+                    .monospacedDigit().frame(width: 40, alignment: .trailing)
             }
             HStack(spacing: 8) {
                 Image(systemName: "sun.min").font(.system(size: 12)).foregroundStyle(.secondary)

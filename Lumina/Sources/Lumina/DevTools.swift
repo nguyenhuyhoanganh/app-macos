@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 import LuminaCore
 import SwiftUI
 
@@ -595,22 +596,25 @@ extension DevTools {
         }
         let beforeSync = app.brightnessSync
         let beforeProfiles = app.nitsProfiles
-        var macBefore = 0.0, extBefore = 0.0
+        var macBefore = 0.0, extBefore = 0.0, macHardwareBefore = 0.5
         let pop = { c.panelContentView }
-        func setMacOutsideLumina(_ v: Double) { _ = PrivateAPI.displayServicesSetBrightness?(mac.id, Float(v)) }
+        /// Như bấm phím độ sáng của macOS / Control Center: đổi phần cứng màn tích hợp không qua Lumina.
+        func setMacOutsideLumina(_ hw: Double) { _ = PrivateAPI.displayServicesSetBrightness?(mac.id, Float(hw)) }
+        func combined(_ hw: Double) -> Double { CombinedBrightness.apple.value(hardware: hw, software: 1) }
         func expectedExt(_ macValue: Double) -> Double {
-            BrightnessSync.target(sourceValue: macValue, source: app.profile(for: mac), target: app.profile(for: ext))
+            BrightnessSync.target(sourceValue: macValue, source: app.model(for: mac), target: app.model(for: ext))
         }
-        func readExtHardware(_ done: @escaping (Double?) -> Void) {
+        func readExt(_ done: @escaping (BrightnessState?) -> Void) {
             Task { @MainActor in
                 let s = await app.brightnessService.read(ext)
-                done(s.kind == .hardware ? s.value : nil)
+                done(s.kind == .hardware ? s : nil)
             }
         }
 
         let steps: [(Double, () -> Void)] = [
             (1.5, { macBefore = app.brightness[mac.id]?.value ?? 0.5
                     extBefore = app.brightness[ext.id]?.value ?? 0.5
+                    macHardwareBefore = app.brightnessService.systemBrightness(mac.id) ?? 0.5
                     app.brightnessSync = false
                     c.openOnExternalForTesting()
                     c.layout.toolsOpen = true }),
@@ -618,24 +622,24 @@ extension DevTools {
             (4.5, { check("bấm hàng Đồng bộ → bật", app.brightnessSync)
                     let want = expectedExt(app.brightness[mac.id]?.value ?? 0)
                     let got = app.brightness[ext.id]?.value ?? -1
-                    check(String(format: "Kuycon theo nit của MacBook: %.0f%% (cần %.0f%%) · MacBook ≈ %.0f nit, Kuycon ≈ %.0f nit",
+                    check(String(format: "Kuycon theo nit của MacBook: %.1f%% (cần %.1f%%) · MacBook ≈ %.0f nit, Kuycon ≈ %.0f nit",
                                  got * 100, want * 100, app.nits(for: mac) ?? 0, app.nits(for: ext) ?? 0), abs(got - want) < 0.01)
                     check("icon phát sáng của Đồng bộ hiện", axFind("Tắt đồng bộ độ sáng", in: pop()) != nil)
-                    // Như bấm phím độ sáng: đổi màn tích hợp không qua Lumina.
-                    setMacOutsideLumina(max(macBefore - 0.2, 0.15)) }),
+                    setMacOutsideLumina(max(macHardwareBefore - 0.2, 0.15)) }),
             (6.5, { let m = app.brightness[mac.id]?.value ?? -1
-                    check(String(format: "Lumina thấy MacBook đổi từ ngoài → %.0f%%", m * 100), abs(m - max(macBefore - 0.2, 0.15)) < 0.01)
-                    let want = expectedExt(m)
-                    readExtHardware { hw in
-                        check(String(format: "màn Kuycon thật (đọc DDC) = %.0f%%, cần %.0f%%", (hw ?? -1) * 100, want * 100),
-                              hw.map { abs($0 - want) < 0.02 } ?? false)
+                    let want = combined(max(macHardwareBefore - 0.2, 0.15))
+                    check(String(format: "Lumina thấy MacBook đổi từ ngoài → thanh %.1f%% (cần %.1f%%)", m * 100, want * 100), abs(m - want) < 0.01)
+                    let wantExt = CombinedBrightness.ddc.split(expectedExt(m)).hardware
+                    readExt { s in
+                        check(String(format: "đèn nền Kuycon thật (đọc DDC) = %.0f%%, cần %.0f%%", (s?.hardware ?? -1) * 100, wantExt * 100),
+                              s.map { abs($0.hardware - wantExt) < 0.02 } ?? false)
                     } }),
-            (8.0, { // Kéo Kuycon sáng hơn 10% cho khớp mắt → thành mức bù.
-                    let k = (app.brightness[ext.id]?.value ?? 0) + 0.1
+            (8.0, { // Kéo Kuycon sáng hơn cho khớp mắt → thành mức bù.
+                    let k = (app.brightness[ext.id]?.value ?? 0) + 0.05
                     app.setBrightness(k, for: ext)
                     check(String(format: "kéo Kuycon trong lúc đồng bộ → nhớ bù %+.0f%%", (app.profile(for: ext).ratio - 1) * 100),
                           app.profile(for: ext).ratio > 1.01)
-                    setMacOutsideLumina(macBefore) }),
+                    setMacOutsideLumina(macHardwareBefore) }),
             (10.0, { let want = expectedExt(app.brightness[mac.id]?.value ?? 0)
                      check("đổi MacBook lần nữa → Kuycon vẫn giữ mức bù", abs((app.brightness[ext.id]?.value ?? -1) - want) < 0.01)
                      app.updateProfile(ext) { $0.ratio = 1 }
@@ -643,28 +647,277 @@ extension DevTools {
                      setMacOutsideLumina(1) }),
             (12.0, { let m = app.brightness[mac.id]?.value ?? -1
                      check(String(format: "MacBook kéo hết 100%% (≈ %.0f nit), không bị giữ lại", app.nits(for: mac) ?? 0), m > 0.995)
-                     check("Kuycon đứng ở tối đa, ghi “kịch max”", (app.brightness[ext.id]?.value ?? 0) > 0.995 && app.syncLimit(for: ext) == .atMax)
-                     check("hàng Đồng bộ ghi “\(axValue("Đồng bộ độ sáng", in: pop()) ?? "nil")”",
-                           axValue("Đồng bộ độ sáng", in: pop())?.contains("kịch 500") == true)
+                     // Theo hồ sơ nit đang lưu của người dùng (mặc định Kuycon 500 nit < 600 nit của MacBook).
+                     let extMax = app.model(for: ext).maxNits
+                     let row = axValue("Đồng bộ độ sáng", in: pop()) ?? "nil"
+                     if extMax < 600 {
+                         check(String(format: "Kuycon (tối đa %.0f nit) đứng ở tối đa, ghi “kịch max”", extMax),
+                               (app.brightness[ext.id]?.value ?? 0) > 0.995 && app.syncLimit(for: ext) == .atMax)
+                         check("hàng Đồng bộ ghi “\(row)”", row.contains("kịch \(Int(extMax))"))
+                     } else {
+                         let want = expectedExt(1)
+                         check(String(format: "Kuycon (tối đa %.0f nit) theo được 600 nit: thanh %.3f (cần %.3f), không “kịch”",
+                                      extMax, app.brightness[ext.id]?.value ?? -1, want),
+                               abs((app.brightness[ext.id]?.value ?? -1) - want) < 0.01 && app.syncLimit(for: ext) == .none && !row.contains("kịch"))
+                     }
                      // Kéo Kuycon lên hết cỡ: chỉ là "sáng nhất", không phải bù.
                      app.setBrightness(1, for: ext)
                      check("kéo Kuycon tới max không lưu bù", app.profile(for: ext).ratio == 1)
-                     setMacOutsideLumina(0.15) }),
-            (14.0, { let m = app.brightness[mac.id]?.value ?? -1
-                     check(String(format: "MacBook tối tới 15%% (≈ %.0f nit), không bị giữ lại", app.nits(for: mac) ?? 0), abs(m - 0.15) < 0.01)
-                     check("Kuycon đứng ở tối nhất, ghi “tối nhất”", (app.brightness[ext.id]?.value ?? 1) < 0.005 && app.syncLimit(for: ext) == .atMin)
-                     setMacOutsideLumina(macBefore)
+                     // Kéo MacBook xuống đoạn làm tối phần mềm (dưới 25% của thanh).
+                     app.setBrightness(0.15, for: mac) }),
+            (14.0, { let s = app.brightness[mac.id]
+                     let hw = app.brightnessService.systemBrightness(mac.id) ?? -1
+                     check(String(format: "MacBook 15%%: đèn nền đứng ở %.3f, làm tối phần mềm %.3f (BetterDisplay: 0,01 / 0,592)",
+                                  hw, s?.software ?? -1), abs(hw - 0.01) < 0.002 && abs((s?.software ?? 0) - 0.592) < 0.002)
+                     check("đồng bộ 3 lần/giây không tự bỏ lớp làm tối của MacBook", s?.isDimmedInSoftware == true && abs((s?.value ?? 0) - 0.15) < 1e-6)
+                     let e = app.brightness[ext.id]
+                     check(String(format: "Kuycon tối hơn đèn nền thấp nhất → làm tối phần mềm: thanh %.1f%%, ≈ %.2f nit (MacBook ≈ %.2f)",
+                                  (e?.value ?? -1) * 100, app.nits(for: ext) ?? -1, app.nits(for: mac) ?? -1),
+                           (e?.value ?? 1) < 0.5 && abs((app.nits(for: ext) ?? 0) - (app.nits(for: mac) ?? 9)) < 0.05)
+                     check("không còn “tối nhất”: Kuycon vẫn theo kịp", app.syncLimit(for: ext) == .none)
+                     // Đọc xong mới đổi MacBook: đổi trước thì đồng bộ kéo Kuycon lên trước khi lệnh đọc kịp chạy.
+                     readExt { s in
+                         check(String(format: "đèn nền Kuycon thật (đọc DDC) ở 0: đọc được %.3f", s?.hardware ?? -1),
+                               s.map { $0.hardware < 0.005 } ?? false)
+                         setMacOutsideLumina(macHardwareBefore)
+                     } }),
+            (16.0, { let s = app.brightness[mac.id]
+                     check(String(format: "macOS đổi MacBook từ ngoài → bỏ lớp làm tối, thanh %.1f%%", (s?.value ?? -1) * 100),
+                           s?.isDimmedInSoftware == false && abs((s?.value ?? 0) - combined(macHardwareBefore)) < 0.01)
                      axClick("Tắt đồng bộ độ sáng", in: pop()) }),
-            (15.0, { check("bấm icon phát sáng → tắt đồng bộ", !app.brightnessSync)
+            (17.0, { check("bấm icon phát sáng → tắt đồng bộ", !app.brightnessSync)
                      // Dọn: trả độ sáng, hồ sơ nit và trạng thái đồng bộ như cũ.
                      for (key, _) in app.nitsProfiles where beforeProfiles[key] == nil {
                          if let d = app.displays.first(where: { $0.identity.key == key }) { app.resetProfile(d) }
                      }
-                     setMacOutsideLumina(macBefore)
+                     app.setBrightness(macBefore, for: mac)
                      app.setBrightness(extBefore, for: ext)
                      app.brightnessSync = beforeSync }),
-            (16.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+            (18.5, { print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
                      exit(failures == 0 ? 0 : 1) }),
+        ]
+        for (t, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { step() } }
+        }
+    }
+
+    /// Tăng sáng vượt 100% và nhớ mức gamma qua lần mở app, trên màn tích hợp XDR thật: nấc dừng ở 100%,
+    /// đèn nền thật (IOMFBBrightnessLevel), khoảng EDR, ô EDR bật/tắt; giả lập mở lại app để kiểm tra khôi phục
+    /// làm tối và tăng sáng, và không khôi phục khi phần cứng đã đổi. Trả mọi thứ như cũ.
+    static func boostTest() {
+        let app = Shared.app
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print((ok ? "✓ " : "✗ ") + name)
+            if !ok { failures += 1 }
+        }
+        guard let mac = app.displays.first(where: \.isBuiltIn), let cap = app.boostCapability(mac) else {
+            print("cần màn tích hợp có EDR (XDR)"); exit(2)
+        }
+        let wasOn = app.isBoostOn(mac)
+        var before = 0.5
+        func state() -> BrightnessState? { app.brightness[mac.id] }
+        func press(_ up: Bool) -> Bool {
+            let at = CGPoint(x: mac.bounds.midX, y: mac.bounds.midY)
+            guard let down = BrightnessKeyService.syntheticEvent(up: up, down: true, at: at),
+                  let release = BrightnessKeyService.syntheticEvent(up: up, down: false, at: at) else { return false }
+            let a = app.keyService.handle(down)
+            let b = app.keyService.handle(release)
+            return a && b
+        }
+        /// Đèn nền thật của màn tích hợp (nit, số cố định 16.16 trong IORegistry). Màn ngoài cũng có
+        /// IOMobileFramebufferShim nhưng luôn ghi 1 nit, nên lấy số lớn nhất.
+        func backlight() -> Double {
+            var it: io_iterator_t = 0
+            var out = -1.0
+            IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebufferShim"), &it)
+            while case let e = IOIteratorNext(it), e != 0 {
+                if let v = IORegistryEntryCreateCFProperty(e, "IOMFBBrightnessLevel" as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? NSNumber, v.int64Value > 0, v.int64Value < Int64(UInt32.max) {
+                    out = max(out, Double(v.int64Value) / 65536)
+                }
+                IOObjectRelease(e)
+            }
+            IOObjectRelease(it)
+            return out
+        }
+        func headroom() -> Double {
+            Double(NSScreen.screens.first { $0.displayID == mac.id }?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
+        }
+        func gammaTop() -> Double {
+            var r = [CGGammaValue](repeating: 0, count: 1024), g = r, b = r
+            var n: UInt32 = 0
+            guard CGGetDisplayTransferByTable(mac.id, 1024, &r, &g, &b, &n) == .success, n > 0 else { return -1 }
+            return Double(r[Int(n) - 1])
+        }
+        func hw() -> Double { app.brightnessService.systemBrightness(mac.id) ?? -1 }
+        func edrOn() -> Bool { app.brightnessService.edr.active.contains(mac.id) }
+        var neutral = 0.0
+
+        print(String(format: "tăng sáng tối đa ×%.3f (macOS: %@)", cap,
+                     PrivateAPI.builtInMaxNits.map { String(format: "%.0f → %.0f nit", $0.sdr, $0.extended) } ?? "không đọc được"))
+        let steps: [(Double, () -> Void)] = [
+            (1.0, { before = state()?.value ?? 0.5
+                    if wasOn { app.setBoost(false, for: mac) }
+                    before = state()?.value ?? 0.5
+                    app.setBoost(true, for: mac)
+                    guard let s = state(), let boost = s.boost else { check("bật tăng sáng → thanh kéo dài", false); return }
+                    neutral = boost.neutralPosition
+                    check(String(format: "bật tăng sáng → mốc 100%% ở vị trí %.4f, độ sáng giữ nguyên (%.3f ≈ %.3f)",
+                                 neutral, s.value * boost.extent, before), abs(s.value * boost.extent - before) < 1e-6 && !s.isBoosted)
+                    app.setBrightness(neutral, for: mac)
+                    check(String(format: "ở 100%%: đèn nền %.3f, không tăng sáng, không có ô EDR", hw()),
+                          abs(hw() - 1) < 0.002 && state()?.isBoosted == false && !edrOn())
+                    check("F2 từ 100% → Lumina nhận", press(true))
+                    let f = state()?.factor ?? 0
+                    check(String(format: "lên 1 ô (0,875) → tăng sáng ×%.3f, ô EDR bật, OSD “%@”", f, app.osd.text),
+                          abs((state()?.value ?? 0) - 0.875) < 1e-9 && f > 1.1 && edrOn() && app.osd.isBoosted
+                          && (state()?.percent() ?? 0) > 100) }),
+            (3.0, { let f = state()?.factor ?? 0
+                    check(String(format: "khoảng EDR %.2f ≥ ×%.3f", headroom(), f), headroom() >= f)
+                    check(String(format: "đèn nền thật %.0f nit > mức SDR 600", backlight()), backlight() > 630)
+                    check(String(format: "DisplayServices vẫn báo %.3f: đồng bộ 3 lần/giây không tự tắt tăng sáng", hw()),
+                          abs(hw() - 1) < 0.002 && !app.reconcileSystemBrightness(mac) && state()?.isBoosted == true)
+                    app.setBrightness(1, for: mac) }),
+            (5.5, { let f = state()?.factor ?? 0
+                    check(String(format: "kéo hết thanh → ×%.3f (tối đa ×%.3f), đèn nền thật %.0f nit", f, cap, backlight()),
+                          abs(f - cap) < 1e-6 && backlight() > 900)
+                    _ = press(false); _ = press(false)
+                    let mid = state()?.value ?? 0
+                    _ = press(false)
+                    check(String(format: "F1 ba lần: 1 → 0,9375 → 0,875 (%.4f) → dừng đúng 100%% (%.4f)", mid, state()?.value ?? -1),
+                          abs(mid - 0.875) < 1e-9 && abs((state()?.value ?? 0) - neutral) < 1e-9)
+                    check("ở 100%: tắt ô EDR, bỏ tăng sáng, bảng gamma về gốc", !edrOn() && state()?.isBoosted == false
+                          && abs(gammaTop() - 1) < 0.002)
+                    app.setBrightness(1, for: mac)
+                    app.simulateRelaunchForTesting() }),
+            (7.5, { let f = state()?.factor ?? 0
+                    check(String(format: "mở lại app → khôi phục tăng sáng ×%.3f, ô EDR bật lại", f), abs(f - cap) < 1e-3 && edrOn())
+                    app.setBrightness(0.1 * neutral, for: mac)   // = thanh thường 10%: làm tối phần mềm
+                    app.simulateRelaunchForTesting() }),
+            (9.0, { let s = state()
+                    check(String(format: "mở lại app → khôi phục làm tối %.3f (BetterDisplay 10%%: 0,388), bảng gamma nhân %.3f",
+                                 s?.software ?? -1, gammaTop()),
+                          abs((s?.software ?? 0) - 0.388) < 0.002 && abs(gammaTop() - (s?.software ?? -9)) < 0.005)
+                    // Trong lúc "tắt app", macOS đổi độ sáng: lần mở sau không áp lại mức làm tối cũ.
+                    app.brightnessService.restoreGamma()
+                    _ = PrivateAPI.displayServicesSetBrightness?(mac.id, 0.5)
+                    app.simulateRelaunchForTesting() }),
+            (10.5, { let s = state()
+                     check(String(format: "macOS đã đổi phần cứng (%.2f) → không áp lại làm tối cũ", hw()),
+                           s?.isDimmedInSoftware == false && abs(gammaTop() - 1) < 0.002)
+                     // Dọn: tắt tăng sáng nếu trước đó tắt, trả độ sáng cũ.
+                     app.setBoost(false, for: mac)
+                     app.setBrightness(before, for: mac)
+                     if wasOn { app.setBoost(true, for: mac) } }),
+            (12.0, { check("dọn xong: không còn ô EDR, bảng gamma gốc", !edrOn() && abs(gammaTop() - 1) < 0.002)
+                     print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+                     exit(failures == 0 ? 0 : 1) }),
+        ]
+        for (t, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { step() } }
+        }
+    }
+
+    /// Phím độ sáng theo màn dưới con trỏ: đưa sự kiện phím giả (giống hệt bàn phím) qua đúng hàm xử lý của
+    /// event tap, đặt con trỏ giả ở giữa từng màn. Kiểm tra màn nào đổi, bước nhảy, OSD hiện trên màn nào,
+    /// đèn nền thật (đọc DDC/DisplayServices) và bảng gamma khi làm tối thêm. Trả mọi thứ như cũ.
+    static func keysTest() {
+        let app = Shared.app
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print((ok ? "✓ " : "✗ ") + name)
+            if !ok { failures += 1 }
+        }
+        guard let mac = app.displays.first(where: \.isBuiltIn), let ext = app.displays.first(where: { !$0.isBuiltIn }) else {
+            print("cần màn tích hợp + màn ngoài"); exit(2)
+        }
+        let beforeSync = app.brightnessSync
+        var macBefore = 0.5, extBefore = 0.5
+        var gammaBase: [CGDirectDisplayID: Double] = [:]
+        func value(_ d: DisplaySnapshot) -> Double { app.brightness[d.id]?.value ?? -1 }
+        func press(_ up: Bool, on d: DisplaySnapshot, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+            let at = CGPoint(x: d.bounds.midX, y: d.bounds.midY)
+            guard let down = BrightnessKeyService.syntheticEvent(up: up, down: true, at: at, flags: flags),
+                  let release = BrightnessKeyService.syntheticEvent(up: up, down: false, at: at, flags: flags) else { return false }
+            let a = app.keyService.handle(down)
+            let b = app.keyService.handle(release)
+            return a && b
+        }
+        /// Giá trị cuối của bảng gamma đỏ (đầu ra ứng với trắng).
+        func gammaTop(_ id: CGDirectDisplayID) -> Double {
+            var r = [CGGammaValue](repeating: 0, count: 1024), g = r, b = r
+            var n: UInt32 = 0
+            guard CGGetDisplayTransferByTable(id, 1024, &r, &g, &b, &n) == .success, n > 0 else { return -1 }
+            return Double(r[Int(n) - 1])
+        }
+        func gammaScale(_ d: DisplaySnapshot) -> Double { gammaTop(d.id) / (gammaBase[d.id] ?? 1) }
+        func near(_ a: Double, _ b: Double, _ tol: Double = 0.003) -> Bool { abs(a - b) < tol }
+        func onScreen(_ d: DisplaySnapshot) -> Bool {
+            guard let f = app.osd.frame, app.osd.isVisible, app.osd.shownOn == d.id,
+                  let screen = NSScreen.screens.first(where: {
+                      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == d.id }) else { return false }
+            return screen.frame.contains(f)
+        }
+
+        print("event tap thật: " + (app.keyService.isActive ? "đang giữ phím (đã có quyền Trợ năng)" : "chưa có quyền Trợ năng"))
+        let steps: [(Double, () -> Void)] = [
+            (1.0, { macBefore = value(mac); extBefore = value(ext)
+                    // Như BrightnessService: bảng đang bị app khác làm tối thì Lumina nhân trên đường thẳng chuẩn.
+                    gammaBase = [mac.id: gammaTop(mac.id), ext.id: gammaTop(ext.id)].mapValues { $0 >= 0.97 ? $0 : 1 }
+                    if BetterDisplayCheck.isRunning { print("⚠︎ BetterDisplay đang chạy: nó có thể đồng bộ nhóm, đổi màn giữa chừng") }
+                    app.brightnessSync = false
+                    app.setBrightness(0.5, for: mac)
+                    app.setBrightness(0.75, for: ext) }),
+            (2.0, { check("chuột trên Kuycon, F1 → Lumina nhận (macOS không thấy)", press(false, on: ext))
+                    check(String(format: "Kuycon xuống đúng 1 ô: %.4f (cần 0,6875)", value(ext)), near(value(ext), 0.6875, 1e-9))
+                    check("MacBook đứng yên", near(value(mac), 0.5, 1e-9))
+                    check("OSD hiện trên Kuycon: “\(app.osd.text)”", onScreen(ext) && app.osd.text.contains(ext.name))
+                    check("chuột trên MacBook, Shift + Option + F2 → bước ¼ ô", press(true, on: mac, [.shift, .option]))
+                    check(String(format: "MacBook %.6f (cần 0,515625)", value(mac)), near(value(mac), 0.515625, 1e-9))
+                    check("Kuycon đứng yên", near(value(ext), 0.6875, 1e-9))
+                    check("OSD chuyển sang MacBook", onScreen(mac))
+                    check("Option + F1 để macOS mở Cài đặt Màn hình", !press(false, on: mac, [.option]) && near(value(mac), 0.515625, 1e-9))
+                    // Xuống đoạn làm tối phần mềm trên cả hai màn.
+                    app.setBrightness(0.5, for: ext)
+                    app.setBrightness(0.25, for: mac)
+                    _ = press(false, on: ext)
+                    _ = press(false, on: mac) }),
+            (3.0, { let e = app.brightness[ext.id], m = app.brightness[mac.id]
+                    check(String(format: "Kuycon 43,75%%: đèn nền 0, làm tối %.3f (BetterDisplay: 0 / 0,875)", e?.software ?? -1),
+                          near(e?.hardware ?? -1, 0) && near(e?.software ?? -1, 0.875))
+                    check(String(format: "bảng gamma Kuycon thật nhân %.3f", gammaScale(ext)), near(gammaScale(ext), 0.875, 0.005))
+                    let hw = app.brightnessService.systemBrightness(mac.id) ?? -1
+                    check(String(format: "MacBook 18,75%%: đèn nền %.3f, làm tối %.3f (BetterDisplay: 0,01 / 0,745)", hw, m?.software ?? -1),
+                          near(hw, 0.01) && near(m?.software ?? -1, 0.745))
+                    check(String(format: "bảng gamma MacBook thật nhân %.3f", gammaScale(mac)), near(gammaScale(mac), 0.745, 0.005))
+                    check("OSD ghi “tối thêm”", app.osd.isVisible && app.osd.isDimmed)
+                    _ = press(true, on: ext)
+                    _ = press(true, on: mac) }),
+            (4.5, { check(String(format: "F2 trở lại 50%% / 25%% → bỏ làm tối, bảng gamma về gốc (%.3f, %.3f)", gammaScale(ext), gammaScale(mac)),
+                          near(gammaScale(ext), 1, 0.002) && near(gammaScale(mac), 1, 0.002)
+                          && app.brightness[ext.id]?.isDimmedInSoftware == false && app.brightness[mac.id]?.isDimmedInSoftware == false)
+                    Task { @MainActor in
+                        let s = await app.brightnessService.read(ext)
+                        check(String(format: "đọc DDC Kuycon thật: đèn nền %.0f%% (cần 0)", s.hardware * 100), s.kind == .hardware && s.hardware < 0.005)
+                    } }),
+            (5.5, { // Đang đồng bộ: phím trên màn phụ chỉnh màn chuẩn, mọi màn cùng đi.
+                    app.brightnessSync = true
+                    let source = value(mac)
+                    check("đồng bộ bật, chuột trên Kuycon, F2 → Lumina nhận", press(true, on: ext))
+                    check(String(format: "màn chuẩn (MacBook) lên 1 ô: %.4f → %.4f", source, value(mac)),
+                          near(value(mac), BrightnessStep.next(source, up: true, fine: false), 1e-9))
+                    check("Kuycon theo nit của MacBook", near(value(ext), BrightnessSync.target(
+                        sourceValue: value(mac), source: app.model(for: mac), target: app.model(for: ext)), 0.003))
+                    check("OSD trên Kuycon ghi “đồng bộ”: “\(app.osd.text)”", onScreen(ext) && app.osd.text.contains("đồng bộ")) }),
+            (6.5, { app.brightnessSync = beforeSync
+                    app.setBrightness(macBefore, for: mac)
+                    app.setBrightness(extBefore, for: ext) }),
+            (8.0, { check("OSD tự ẩn", !app.osd.isVisible)
+                    check(String(format: "trả độ sáng như cũ (%.0f%%, %.0f%%)", value(mac) * 100, value(ext) * 100),
+                          near(value(mac), macBefore, 0.01) && near(value(ext), extBefore, 0.01))
+                    print(failures == 0 ? "TẤT CẢ ĐẠT" : "\(failures) lỗi")
+                    exit(failures == 0 ? 0 : 1) }),
         ]
         for (t, step) in steps {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { MainActor.assumeIsolated { step() } }
@@ -810,9 +1063,14 @@ extension DevTools {
         let glassTop = win.minY + i
         let screen = CGDisplayBounds(display)
         let dx = screen.maxX - glassMidX, below = glassTop - screen.minY
+        // Icon thật nằm trên màn này (màn chính) thì so với chính nó: mỗi menu bar xếp icon thưa/dày khác nhau
+        // (màn có tai thỏ xếp dày hơn), nên khoảng cách tới mép phải đo ở màn khác lệch vài điểm (đo: 536 / 544).
+        // Toạ độ x của AppKit và CoreGraphics trùng nhau.
+        var want = fromRight
+        if let icon = c.activeIcon, icon.displayID == display { want = screen.maxX - icon.frame.midX }
         let ok = c.isShown && screen.contains(CGPoint(x: glassMidX, y: glassTop + 1))
-            && abs(dx - fromRight) < 1.5 && below > 20 && below < 50
-        return (ok, "cách mép phải \(Int(dx)) (cần \(Int(fromRight))), dưới mép trên \(Int(below))")
+            && abs(dx - want) < 1.5 && below > 20 && below < 50
+        return (ok, "cách mép phải \(Int(dx)) (cần \(Int(want))), dưới mép trên \(Int(below))")
     }
 
     static func popoverFromRight(display: CGDirectDisplayID) -> CGFloat? {

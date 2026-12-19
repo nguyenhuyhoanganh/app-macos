@@ -14,6 +14,8 @@ struct PendingChange {
     let summary: String
     let revert: Revert
     let timer: AutoRevert
+    /// Bố cục các màn trước thay đổi: hoàn tác thì trả cả vị trí (macOS không tự dời màn về chỗ cũ).
+    let arrangement: [CGDirectDisplayID: CGRect]
 }
 
 @MainActor @Observable
@@ -22,6 +24,8 @@ final class AppState {
     @ObservationIgnored let brightnessService = BrightnessService()
     @ObservationIgnored private let sleepGuard = SleepGuard()
     @ObservationIgnored private lazy var modeService = ModeService(registry: registry)
+    @ObservationIgnored let keyService = BrightnessKeyService()
+    @ObservationIgnored let osd = BrightnessOSD()
 
     private(set) var brightness: [CGDirectDisplayID: BrightnessState] = [:]
     private(set) var pending: PendingChange?
@@ -64,11 +68,18 @@ final class AppState {
     func refreshLoginItem() { launchAtLogin = LoginItem.isEnabled }
 
     @ObservationIgnored private var ticker: Timer?
+    /// Sau khi hoàn tác: bố cục cần trả lại khi các màn đã về đúng kích thước cũ (hết hạn thì thôi).
+    @ObservationIgnored private var arrangementToRestore: (layout: [CGDirectDisplayID: CGRect], until: Date)?
     /// Lúc máy/màn vừa ngủ dậy: trong một lúc sau đó, màn đã tắt mà sáng lại là do macOS, không phải người dùng.
     @ObservationIgnored private var wokeAt: Date?
 
     init() {
         if preventSleep { sleepGuard.set(true) }
+        keyService.onPress = { [weak self] up, fine, point in
+            self?.handleBrightnessKey(up: up, fine: fine, at: point) ?? false
+        }
+        keyService.onStatusChange = { [weak self] in self?.keysActive = self?.keyService.isActive ?? false }
+        keyService.setEnabled(brightnessKeys)
         nitsProfiles = Self.loadProfiles()
         defer { updateSyncTimer() }
         registry.onChange = { [weak self] in self?.displaysChanged() }
@@ -78,13 +89,14 @@ final class AppState {
                 MainActor.assumeIsolated {
                     self?.wokeAt = Date()
                     self?.registry.scheduleReload()
+                    self?.brightnessService.reapplyGamma()   // ngủ dậy macOS trả bảng gamma về gốc
                 }
             }
         }
         displaysChanged()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.brightnessService.restoreSoftwareDimming()
+                self?.brightnessService.restoreGamma()
                 self?.reenableAllDisplays()   // thoát Lumina thì không để màn nào tắt mà không còn nút bật lại
             }
         }
@@ -97,11 +109,36 @@ final class AppState {
     private func displaysChanged() {
         migrateLegacyKeys()
         brightnessService.rescan(registry.displays)
+        updateBoosts()
+        brightnessService.reapplyGamma()   // đổi cấu hình màn làm macOS trả bảng gamma về gốc
         let ids = Set(registry.displays.map(\.id))
         brightness = brightness.filter { ids.contains($0.key) }
+        // Màn rút ra: lần cắm lại khôi phục mức gamma đã lưu như lúc mở app.
+        let keys = Set(registry.displays.map(\.identity.key))
+        restoredGamma = restoredGamma.filter { keys.contains($0) }
         if let p = pending, !ids.contains(p.displayID) { finishPending() } // màn bị rút: bỏ hoàn tác
         checkDisabledDisplays()
+        restoreArrangementIfNeeded()
         refreshBrightness()
+    }
+
+    private var currentArrangement: [CGDirectDisplayID: CGRect] {
+        Dictionary(uniqueKeysWithValues: registry.displays.map { ($0.id, $0.bounds) })
+    }
+
+    /// Hoàn tác đổi độ phân giải/xoay xong (màn về kích thước cũ) mà macOS đã dời màn: đặt lại vị trí cũ.
+    private func restoreArrangementIfNeeded() {
+        guard let r = arrangementToRestore else { return }
+        guard Date() < r.until else { arrangementToRestore = nil; return }
+        let current = currentArrangement
+        guard Set(current.keys) == Set(r.layout.keys),
+              r.layout.allSatisfy({ current[$0.key]?.size == $0.value.size }) else { return }   // chưa đổi xong: đợi lần sau
+        arrangementToRestore = nil
+        guard let origins = ArrangementPlanner.restoreOrigins(saved: r.layout, current: current) else { return }
+        willReconfigure()   // popover đang mở không coi việc dựng lại màn là bấm ra ngoài
+        do { try ArrangementService().setOrigins(origins) }
+        catch { errorMessage = "Không trả được vị trí màn: \(error.localizedDescription)" }
+        registry.scheduleReload()
     }
 
     // MARK: Độ sáng
@@ -112,6 +149,7 @@ final class AppState {
                 guard let self else { return }
                 let state = await self.brightnessService.read(d)
                 self.brightness[d.id] = state
+                self.restoreSavedGamma(d, state)
                 // Đồng bộ sau khi đọc xong BẤT KỲ màn nào: màn tích hợp đọc rất nhanh, DDC của màn ngoài
                 // về sau. Nếu chỉ đồng bộ khi đọc xong màn chuẩn thì lúc đó chưa có độ sáng màn ngoài,
                 // và màn ngoài cứ đứng nguyên mức cũ tới khi màn chuẩn đổi (lỗi đã gặp sau khi khởi động).
@@ -120,22 +158,169 @@ final class AppState {
         }
     }
 
+    /// Đặt vị trí thanh độ sáng gộp (như BetterDisplay): đoạn dưới làm tối phần mềm, đoạn giữa chỉnh phần cứng,
+    /// đoạn trên 100% (nếu bật) tăng sáng bằng EDR.
     func setBrightness(_ value: Double, for d: DisplaySnapshot) {
-        guard var state = brightness[d.id] else { return }
-        state.value = value
-        brightness[d.id] = state
-        brightnessService.set(value, for: d, kind: state.kind)
+        guard let state = brightness[d.id] else { return }
+        apply(value, to: d, kind: state.kind)
         guard brightnessSync, let source = syncSource else { return }
         if d.id == source.id {
             syncBrightness()
         } else if let sv = brightness[source.id]?.value, BrightnessSync.isCalibrationDrag(value) {
             // Kéo màn phụ trong lúc đồng bộ = chỉnh cho khớp mắt: nhớ thành mức bù của màn đó.
-            let sp = profile(for: source)
+            let sm = model(for: source), tm = model(for: d)
             updateProfile(d, resync: false) {
-                $0.ratio = BrightnessSync.ratio(sourceValue: sv, source: sp, targetValue: value, target: $0)
+                $0.ratio = BrightnessSync.ratio(sourceValue: sv, source: sm, targetValue: value, target: tm)
             }
         }
     }
+
+    /// macOS đổi độ sáng màn Apple ngoài Lumina (Control Center, tự chỉnh theo ánh sáng phòng, phím độ sáng
+    /// khi Lumina không giữ phím). macOS không biết lớp làm tối phần mềm, nên khi đó bỏ lớp này và theo phần cứng.
+    @discardableResult
+    func reconcileSystemBrightness(_ d: DisplaySnapshot) -> Bool {
+        guard let state = brightness[d.id], state.kind == .system,
+              let hw = brightnessService.systemBrightness(d.id), abs(hw - state.hardware) > 0.003 else { return false }
+        if state.isDimmedInSoftware || state.isBoosted {
+            brightnessService.clearGammaAdjustment(d.id)
+            saveGamma(1, for: d)
+        }
+        brightness[d.id] = BrightnessState(kind: .system, boost: state.boost, hardware: hw, software: 1)
+        return true
+    }
+
+    /// Áp một vị trí thanh, ghi trạng thái và nhớ mức gamma (làm tối / tăng sáng) cho lần mở app sau.
+    @discardableResult
+    private func apply(_ value: Double, to d: DisplaySnapshot, kind: BrightnessKind) -> BrightnessState {
+        let state = brightnessService.set(value, for: d, kind: kind)
+        brightness[d.id] = state
+        saveGamma(state.gammaLevel, for: d)
+        return state
+    }
+
+    // MARK: Nhớ làm tối / tăng sáng qua lần mở app
+
+    /// Mức bảng gamma theo khoá màn (ổn định qua khởi động lại): < 1 làm tối, > 1 tăng sáng.
+    @ObservationIgnored private var savedGamma: [String: Double] =
+        (UserDefaults.standard.dictionary(forKey: "gammaLevels") as? [String: Double]) ?? [:]
+    @ObservationIgnored private var restoredGamma: Set<String> = []
+
+    private func saveGamma(_ level: Double, for d: DisplaySnapshot) {
+        let key = d.identity.key
+        let new: Double? = abs(level - 1) > 0.0005 ? level : nil
+        guard savedGamma[key] != new else { return }
+        savedGamma[key] = new
+        UserDefaults.standard.set(savedGamma, forKey: "gammaLevels")
+    }
+
+    /// Lần đọc đầu tiên của mỗi màn (mở app, cắm lại): áp lại mức đã lưu nếu phần cứng vẫn đứng đúng chỗ.
+    private func restoreSavedGamma(_ d: DisplaySnapshot, _ state: BrightnessState) {
+        let key = d.identity.key
+        guard !restoredGamma.contains(key) else { return }
+        restoredGamma.insert(key)
+        guard let saved = savedGamma[key] else { return }
+        guard let level = SavedBrightness.restore(saved: saved, hardware: state.hardware, scale: state.kind.scale,
+                                                  boostAvailable: state.boost != nil) else {
+            saveGamma(1, for: d)   // phần cứng đã đổi trong lúc Lumina tắt: bỏ mức cũ
+            return
+        }
+        let target = BrightnessState(kind: state.kind, boost: state.boost, hardware: state.hardware,
+                                     software: min(level, 1), factor: max(level, 1))
+        apply(target.value, to: d, kind: state.kind)
+        if brightnessSync { syncBrightness() }
+    }
+
+    /// Cho bài kiểm thử: như vừa mở lại app (bảng gamma về gốc, đọc lại và khôi phục mức đã lưu).
+    func simulateRelaunchForTesting() {
+        brightnessService.restoreGamma()
+        restoredGamma = []
+        brightness = [:]
+        refreshBrightness()
+    }
+
+    // MARK: Tăng sáng vượt 100% (XDR/HDR)
+
+    /// Bật tăng sáng cho từng màn (theo khoá màn), mặc định tắt như BetterDisplay.
+    @ObservationIgnored private var boostOn: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "brightnessBoost") ?? [])
+    private(set) var boostRevision = 0
+
+    func isBoostOn(_ d: DisplaySnapshot) -> Bool { boostOn.contains(d.identity.key) }
+
+    /// Hệ số tăng sáng tối đa nếu màn làm được (đang có khoảng EDR), nil nếu không.
+    /// Màn tích hợp XDR: tới `user-accessible-max-nits` của macOS (1000 nit) so với mức SDR tối đa của hồ sơ nit;
+    /// màn HDR ngoài (đang bật HDR): tới khoảng EDR, tối đa 2×.
+    func boostCapability(_ d: DisplaySnapshot) -> Double? {
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == d.id }) else { return nil }
+        let headroom = Double(screen.maximumPotentialExtendedDynamicRangeColorComponentValue)
+        guard headroom > 1.05 else { return nil }
+        let cap = d.isBuiltIn ? PrivateAPI.builtInMaxNits.map { $0.extended / $0.sdr } ?? 1000 / profile(for: d).maxNits : 2
+        let factor = min(headroom, cap)
+        return factor > 1.05 ? factor : nil
+    }
+
+    func setBoost(_ on: Bool, for d: DisplaySnapshot) {
+        if on { boostOn.insert(d.identity.key) } else { boostOn.remove(d.identity.key) }
+        UserDefaults.standard.set(Array(boostOn).sorted(), forKey: "brightnessBoost")
+        let wasBoosted = brightness[d.id]?.isBoosted ?? false
+        updateBoosts()
+        guard let state = brightness[d.id] else { return }
+        if wasBoosted && !on {
+            apply(1, to: d, kind: state.kind)   // tắt tăng sáng khi đang tăng: về 100%
+        } else {
+            // Cùng độ sáng, chỉ đổi thang: vị trí thanh tính lại theo thang mới.
+            brightness[d.id] = BrightnessState(kind: state.kind, boost: brightnessService.boost[d.id],
+                                               hardware: state.hardware, software: state.software, factor: state.factor)
+        }
+        boostRevision += 1
+    }
+
+    /// Cấu hình tăng sáng của mọi màn cho BrightnessService (theo cài đặt + khả năng EDR hiện tại).
+    private func updateBoosts() {
+        var boosts: [CGDirectDisplayID: BrightnessBoost] = [:]
+        for d in registry.displays where isBoostOn(d) {
+            if let factor = boostCapability(d) {
+                boosts[d.id] = BrightnessBoost(maxFactor: factor, scale: brightnessService.kind(for: d).scale)
+            }
+        }
+        brightnessService.boost = boosts
+    }
+
+    // MARK: Phím độ sáng (F1/F2) theo màn dưới con trỏ
+
+    /// Phím độ sáng chỉnh màn đang có con trỏ chuột (như BetterDisplay “Screen with the mouse pointer”).
+    var brightnessKeys: Bool = UserDefaults.standard.object(forKey: "brightnessKeys") as? Bool ?? true {
+        didSet {
+            guard brightnessKeys != oldValue else { return }
+            UserDefaults.standard.set(brightnessKeys, forKey: "brightnessKeys")
+            keyService.setEnabled(brightnessKeys)
+        }
+    }
+
+    /// Lumina đang giữ phím độ sáng (đã có quyền Trợ năng và tạo được event tap).
+    private(set) var keysActive = false
+
+    /// Một lần nhấn (hoặc giữ lặp) phím độ sáng. Trả về false để macOS xử lý như thường.
+    func handleBrightnessKey(up: Bool, fine: Bool, at point: CGPoint) -> Bool {
+        let frames = registry.displays.map { (id: $0.id, frame: $0.bounds) }
+        guard let id = PointerDisplay.display(at: point, in: frames),
+              let pointed = registry.displays.first(where: { $0.id == id }) else { return false }
+        // Đang đồng bộ: phím chỉnh màn chuẩn để mọi màn cùng đi (chỉnh màn phụ sẽ thành mức bù).
+        let target = brightnessSync && pointed.id != syncSource?.id && brightness[pointed.id] != nil ? (syncSource ?? pointed) : pointed
+        reconcileSystemBrightness(target)
+        guard let state = brightness[target.id] else { return false }   // chưa đọc xong độ sáng: để macOS lo
+        // Bật tăng sáng: mốc 100% không trùng ô nào, nên thêm một nấc dừng ở đó.
+        let stops = state.boost.map { [$0.neutralPosition] } ?? []
+        setBrightness(BrightnessStep.next(state.value, up: up, fine: fine, stops: stops), for: target)
+        if let shown = brightness[pointed.id] {
+            osd.show(value: shown.value, percent: shown.percent(),
+                     title: target.id == pointed.id ? pointed.name : "\(pointed.name) · đồng bộ",
+                     dimmed: shown.isDimmedInSoftware, boosted: shown.isBoosted, on: pointed.id)
+        }
+        return true
+    }
+
+    func openAccessibilitySettings() { keyService.requestPermission() }
 
     // MARK: Đồng bộ độ sáng (theo nit)
 
@@ -180,12 +365,18 @@ final class AppState {
     func syncLimit(for d: DisplaySnapshot) -> BrightnessSync.Limit {
         guard brightnessSync, let source = syncSource, d.id != source.id,
               let sv = brightness[source.id]?.value else { return .none }
-        return BrightnessSync.limit(sourceValue: sv, source: profile(for: source), target: profile(for: d))
+        return BrightnessSync.limit(sourceValue: sv, source: model(for: source), target: model(for: d))
+    }
+
+    /// Hồ sơ nit của màn + thang gộp theo cách điều khiển của nó.
+    func model(for d: DisplaySnapshot) -> BrightnessModel {
+        BrightnessModel(profile: profile(for: d), scale: (brightness[d.id]?.kind ?? .software).scale,
+                        boost: brightness[d.id]?.boost)
     }
 
     /// Số nit ước lượng của màn lúc này.
     func nits(for d: DisplaySnapshot) -> Double? {
-        brightness[d.id].map { profile(for: d).nits(at: $0.value) }
+        brightness[d.id].map { model(for: d).nits(at: $0.value) }
     }
 
     func updateProfile(_ d: DisplaySnapshot, resync: Bool = true, _ change: (inout NitsProfile) -> Void) {
@@ -206,14 +397,12 @@ final class AppState {
     /// Đặt mọi màn khác theo số nit của màn chuẩn.
     func syncBrightness() {
         guard brightnessSync, let source = syncSource, let sv = brightness[source.id]?.value else { return }
-        let sp = profile(for: source)
+        let sm = model(for: source)
         for d in registry.displays where d.id != source.id {
-            guard var state = brightness[d.id] else { continue }
-            let v = BrightnessSync.target(sourceValue: sv, source: sp, target: profile(for: d))
+            guard let state = brightness[d.id] else { continue }
+            let v = BrightnessSync.target(sourceValue: sv, source: sm, target: model(for: d))
             guard abs(v - state.value) > 0.003 else { continue }
-            state.value = v
-            brightness[d.id] = state
-            brightnessService.set(v, for: d, kind: state.kind)
+            apply(v, to: d, kind: state.kind)
         }
     }
 
@@ -225,13 +414,7 @@ final class AppState {
         guard brightnessSync else { return }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.33, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let source = self.syncSource, var state = self.brightness[source.id],
-                      state.kind == .system, let get = PrivateAPI.displayServicesGetBrightness else { return }
-                var v: Float = 0
-                guard get(source.id, &v) == 0 else { return }
-                guard abs(Double(v) - state.value) > 0.003 else { return }
-                state.value = Double(v)
-                self.brightness[source.id] = state
+                guard let self, let source = self.syncSource, self.reconcileSystemBrightness(source) else { return }
                 self.syncBrightness()
             }
         }
@@ -284,13 +467,17 @@ final class AppState {
         willReconfigure()
         // Đổi tiếp khi đang chờ xác nhận: vẫn hoàn tác về mode ban đầu.
         var previous = d.current.id
+        var arrangement = currentArrangement
         if let p = pending {
-            if p.displayID == d.id, case .mode(let id) = p.revert { previous = id } else { finishPending() }
+            if p.displayID == d.id, case .mode(let id) = p.revert {
+                previous = id
+                arrangement = p.arrangement
+            } else { finishPending() }
         }
         do {
             try modeService.apply(modeID: mode.id, to: d.id)
             pending = PendingChange(displayID: d.id, summary: resolution.label, revert: .mode(previous),
-                                    timer: AutoRevert(start: Date()))
+                                    timer: AutoRevert(start: Date()), arrangement: arrangement)
             startTicker()
         } catch {
             errorMessage = error.localizedDescription
@@ -306,8 +493,12 @@ final class AppState {
         guard degrees != d.rotation else { return }
         willReconfigure()
         var previous = d.rotation
+        var arrangement = currentArrangement
         if let p = pending {
-            if p.displayID == d.id, case .rotation(let r) = p.revert { previous = r } else { finishPending() }
+            if p.displayID == d.id, case .rotation(let r) = p.revert {
+                previous = r
+                arrangement = p.arrangement
+            } else { finishPending() }
         }
         do {
             try MonitorPanel.setRotation(d.id, degrees: degrees)
@@ -315,7 +506,7 @@ final class AppState {
                 finishPending()          // xoay về đúng góc ban đầu: không còn gì để hoàn tác
             } else {
                 pending = PendingChange(displayID: d.id, summary: "xoay \(degrees)°", revert: .rotation(previous),
-                                        timer: AutoRevert(start: Date()))
+                                        timer: AutoRevert(start: Date()), arrangement: arrangement)
                 startTicker()
             }
         } catch {
@@ -516,6 +707,7 @@ final class AppState {
             case .mode(let id): try modeService.apply(modeID: id, to: p.displayID)
             case .rotation(let degrees): try MonitorPanel.setRotation(p.displayID, degrees: degrees)
             }
+            arrangementToRestore = (p.arrangement, Date().addingTimeInterval(5))
         } catch { errorMessage = error.localizedDescription }
         registry.scheduleReload()
     }

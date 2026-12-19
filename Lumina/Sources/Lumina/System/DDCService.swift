@@ -12,6 +12,13 @@ final class DDCChannel: @unchecked Sendable {
     private let lock = NSLock()
     private var pendingWrites: [UInt8: UInt16] = [:]
     private var draining = false
+    /// Giá trị cuối đã ghi của các mã dạng mức, chờ đọc lại xác nhận.
+    private var unverified: [UInt8: UInt16] = [:]
+    private var generation = 0
+
+    /// Mã dạng mức liên tục (độ sáng, tương phản, độ lợi R/G/B): đọc lại là so được với giá trị đã ghi.
+    /// Không xác nhận các mã như nguồn vào hay nguồn điện: gửi lại có thể đổi cổng / tắt màn lần nữa.
+    private static let verifiable: Set<UInt8> = [0x10, 0x12, 0x16, 0x18, 0x1A]
 
     init(service: CFTypeRef, edidUUID: String?) {
         self.service = service
@@ -40,13 +47,39 @@ final class DDCChannel: @unchecked Sendable {
             lock.lock()
             guard let (vcp, value) = pendingWrites.first else {
                 draining = false
+                generation += 1
+                let gen = generation
+                let check = !unverified.isEmpty
                 lock.unlock()
+                if check { queue.asyncAfter(deadline: .now() + 0.3) { self.verify(gen) } }
                 return
             }
             pendingWrites.removeValue(forKey: vcp)
+            if Self.verifiable.contains(vcp) { unverified[vcp] = value }
             lock.unlock()
             writeSync(DDCPacket.setRequest(vcp, value: value))
             usleep(50_000) // màn DDC cần ≥ 50 ms giữa hai lệnh
+        }
+    }
+
+    /// Màn DDC đôi khi bỏ qua một lệnh ghi (đã gặp trên Kuycon P27G: màn đứng ở giá trị trước đó).
+    /// Hết lệnh chờ thì đọc lại các mã vừa ghi, lệch thì gửi lại (tối đa 2 lần). Có lệnh mới thì thôi.
+    private func verify(_ gen: Int) {
+        lock.lock()
+        guard gen == generation, !draining else { lock.unlock(); return }
+        let written = unverified
+        unverified = [:]
+        lock.unlock()
+        for (vcp, value) in written {
+            for _ in 0..<2 {
+                guard let reply = readSync(vcp), reply.current != value else { break }
+                lock.lock()
+                let superseded = gen != generation || draining || pendingWrites[vcp] != nil
+                lock.unlock()
+                if superseded { return }
+                writeSync(DDCPacket.setRequest(vcp, value: value))
+                usleep(100_000)
+            }
         }
     }
 

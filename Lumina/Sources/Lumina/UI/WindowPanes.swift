@@ -77,6 +77,18 @@ struct DisplayPaneV2: View {
                     Image(systemName: "sun.max.fill")
                 }
                 .accessibilityLabel("Độ sáng \(display.name) (cửa sổ)")
+                if let factor = app.boostCapability(display) {
+                    let _ = app.boostRevision
+                    Toggle(isOn: Binding(get: { app.isBoostOn(display) }, set: { app.setBoost($0, for: display) })) {
+                        Text("Tăng sáng vượt 100%")
+                        Text("Dùng EDR để màn sáng hơn mức tối đa thường, tới ~\(Int((app.profile(for: display).maxNits * factor).rounded())) nit "
+                             + "(như Brightness Upscaling của BetterDisplay). Thanh độ sáng có thêm đoạn trên 100%. Tốn pin, máy ấm hơn.")
+                    }
+                    .accessibilityLabel("Tăng sáng vượt 100% \(display.name)")
+                }
+                if BetterDisplayCheck.isRunning {
+                    Text(BetterDisplayCheck.warning).font(.callout).foregroundStyle(.secondary)
+                }
                 if app.canSyncBrightness {
                     Toggle(isOn: Binding(get: { app.brightnessSync }, set: { app.brightnessSync = $0 })) {
                         Text(isSource ? "Đồng bộ độ sáng giữa các màn"
@@ -318,7 +330,7 @@ private struct StatsRow: View {
             Divider().frame(height: 36)
             stat("Tần số quét", "\(Int(display.current.refreshRate.rounded())) Hz", display.isBuiltIn ? "ProMotion" : " ")
             Divider().frame(height: 36)
-            stat("Độ sáng", brightness.map { "\(Int(($0.value * 100).rounded()))%" } ?? "—",
+            stat("Độ sáng", brightness.map { "\($0.percent())%" } ?? "—",
                  app.nits(for: display).map { "≈ \(Int($0.rounded())) nit" } ?? " ")
             Divider().frame(height: 36)
             stat("Tỉ lệ", ModeCatalog.aspectLabel(r.aspect, native: nativeAspect), "\(display.current.pixelWidth) × \(display.current.pixelHeight)")
@@ -499,6 +511,7 @@ struct GeneralPaneV2: View {
                     Text("Chạy nền trên menu bar, không bật cửa sổ.")
                 }
                 .accessibilityLabel("Mở cùng máy")
+                BrightnessKeysRows()
             } header: {
                 VStack(spacing: 6) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
@@ -534,4 +547,41 @@ private struct PaneHeader: View {
         .textCase(nil)
         .padding(.bottom, 8)
     }
+}
+
+/// Phím độ sáng F1/F2 chỉnh màn đang có con trỏ (như BetterDisplay), kèm trạng thái quyền Trợ năng.
+private struct BrightnessKeysRows: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { app.brightnessKeys }, set: { app.brightnessKeys = $0 })) {
+            Text("Phím độ sáng chỉnh màn dưới con trỏ")
+            Text("F1/F2 chỉnh màn đang có chuột, kể cả màn ngoài (DDC) và làm tối thêm dưới mức thấp nhất. "
+                 + "Shift + Option: bước nhỏ ¼ ô.")
+        }
+        .accessibilityLabel("Phím độ sáng chỉnh màn dưới con trỏ")
+        if app.brightnessKeys && !app.keysActive {
+            LabeledContent {
+                Button("Mở Cài đặt") { app.openAccessibilitySettings() }
+            } label: {
+                Text("Cần quyền Trợ năng")
+                Text("Bật Lumina trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Trợ năng. "
+                     + "Nếu Lumina đã bật mà phím vẫn chưa ăn (sau khi cập nhật app), xoá Lumina khỏi danh sách rồi thêm lại.")
+            }
+        }
+        if BetterDisplayCheck.isRunning {
+            Text(BetterDisplayCheck.warning).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+enum BetterDisplayCheck {
+    static var isRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "pro.betterdisplay.BetterDisplay").isEmpty
+    }
+
+    /// Đã gặp khi chạy cùng lúc: Lumina đổi độ sáng màn tích hợp → BetterDisplay đồng bộ nhóm, tự áp độ sáng
+    /// và lớp làm tối của nó lên màn kia, và giữ lại cả sau khi Lumina trả về như cũ.
+    static let warning = "BetterDisplay đang chạy: nó cũng chỉnh độ sáng, phím độ sáng và bảng gamma, nên hai app sẽ "
+        + "chỉnh chồng lên nhau (màn có thể bị kẹt tối). Thoát BetterDisplay khi dùng Lumina."
 }

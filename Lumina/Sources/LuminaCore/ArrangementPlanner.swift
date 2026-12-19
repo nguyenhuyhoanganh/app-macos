@@ -40,6 +40,19 @@ public enum ArrangementPlanner {
         return layout.mapValues { CGPoint(x: ($0.minX - o.x).rounded(), y: ($0.minY - o.y).rounded()) }
     }
 
+    /// Vị trí cần đặt lại sau khi hoàn tác đổi độ phân giải/xoay. macOS tự dời màn khi kích thước đổi
+    /// (để vẫn nối với màn bên cạnh) nhưng không dời lại khi đổi về (đo: Kuycon 2560×1440 → 1600×1200 →
+    /// 2560×1440, y từ −214 thành −218). Chỉ trả về khi mọi màn đã về đúng kích thước cũ, màn chính vẫn
+    /// là màn cũ và có màn bị dời; nil nghĩa là chưa xong (đợi tiếp) hoặc không cần.
+    public static func restoreOrigins(saved: [UInt32: CGRect], current: [UInt32: CGRect]) -> [UInt32: CGPoint]? {
+        guard Set(saved.keys) == Set(current.keys),
+              saved.allSatisfy({ current[$0.key]?.size == $0.value.size }),
+              let savedMain = saved.first(where: { $0.value.origin == .zero })?.key,
+              current[savedMain]?.origin == .zero,
+              saved.contains(where: { current[$0.key]?.origin != $0.value.origin }) else { return nil }
+        return saved.mapValues(\.origin)
+    }
+
     /// Vị trí dọc cạnh: giữ chỗ người dùng thả nhưng vẫn chung ít nhất `minOverlap` với cạnh kia,
     /// và hít thẳng mép đầu/mép cuối khi thả đủ gần.
     static func clampAlign(_ value: CGFloat, length: CGFloat, along start: CGFloat, _ end: CGFloat) -> CGFloat {

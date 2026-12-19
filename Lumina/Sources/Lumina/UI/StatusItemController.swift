@@ -267,6 +267,11 @@ final class StatusItemController: NSObject {
     }
     var panelContentView: NSView? { panel.contentView }
     var panelWindowNumber: Int { panel.windowNumber }
+    /// Icon thật (trên menu bar đang hoạt động — của màn chính) và màn của nó; cho bài kiểm thử.
+    var activeIcon: (frame: NSRect, displayID: CGDirectDisplayID)? {
+        guard let w = statusItem.button?.window, let id = w.screen?.displayID else { return nil }
+        return (w.frame, id)
+    }
     var panelScreenFrame: NSRect? { currentAnchor()?.screen.visibleFrame }
     func openOnExternalForTesting(builtIn: Bool = false) {
         open(on: NSScreen.screens.compactMap(\.displayID).first { (CGDisplayIsBuiltin($0) != 0) == builtIn })

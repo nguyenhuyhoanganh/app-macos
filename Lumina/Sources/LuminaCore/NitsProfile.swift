@@ -62,20 +62,17 @@ public struct NitsProfile: Codable, Hashable, Sendable {
 
 /// Đồng bộ độ sáng: các màn khác bám theo số nit của màn chuẩn (thường là màn tích hợp).
 ///
-/// Màn chuẩn luôn kéo được hết 0…100%. Khi nó sáng hơn (hoặc tối hơn) mức màn kia làm được,
-/// màn kia đứng ở giới hạn của nó (`limit`) — không kéo màn chuẩn theo.
+/// Màn chuẩn luôn kéo được hết 0…100%. Màn khác tối hơn được đèn nền thấp nhất thì làm tối phần mềm
+/// (nửa dưới thanh gộp), nên luôn theo kịp khi tối; chỉ khi màn chuẩn sáng hơn mức tối đa của nó
+/// thì nó đứng ở `atMax` — không kéo màn chuẩn theo.
 public enum BrightnessSync {
     public enum Limit: Equatable, Sendable {
         case none
         case atMax   // màn chuẩn sáng hơn mức tối đa của màn này
-        case atMin   // màn chuẩn tối hơn mức tối thiểu của màn này
     }
 
-    public static func limit(sourceValue: Double, source: NitsProfile, target: NitsProfile) -> Limit {
-        let want = source.nits(at: sourceValue) * target.ratio
-        if want > target.maxNits + 0.5 { return .atMax }
-        if want < target.minNits - 0.5 { return .atMin }
-        return .none
+    public static func limit(sourceValue: Double, source: BrightnessModel, target: BrightnessModel) -> Limit {
+        source.nits(at: sourceValue) * target.profile.ratio > target.maxNits + 0.5 ? .atMax : .none
     }
 
     /// Kéo màn phụ tới sát hai đầu nghĩa là "sáng/tối hết cỡ", không phải chỉnh cho khớp mắt:
@@ -84,14 +81,14 @@ public enum BrightnessSync {
         targetValue > 0.01 && targetValue < 0.99
     }
 
-    /// Giá trị 0…1 cho màn `target` để sáng bằng `ratio` × số nit của màn chuẩn.
-    public static func target(sourceValue: Double, source: NitsProfile, target: NitsProfile) -> Double {
-        target.value(forNits: source.nits(at: sourceValue) * target.ratio)
+    /// Giá trị thanh cho màn `target` để sáng bằng `ratio` × số nit của màn chuẩn.
+    public static func target(sourceValue: Double, source: BrightnessModel, target: BrightnessModel) -> Double {
+        target.value(forNits: source.nits(at: sourceValue) * target.profile.ratio)
     }
 
     /// Người dùng kéo màn `target` tới `targetValue` trong lúc đồng bộ: suy ra mức bù mới
     /// (giữ trong 0.25…4 để một lần kéo nhầm không làm hỏng việc đồng bộ).
-    public static func ratio(sourceValue: Double, source: NitsProfile, targetValue: Double, target: NitsProfile) -> Double {
+    public static func ratio(sourceValue: Double, source: BrightnessModel, targetValue: Double, target: BrightnessModel) -> Double {
         let s = max(source.nits(at: sourceValue), 0.5)
         return min(max(target.nits(at: targetValue) / s, 0.25), 4)
     }

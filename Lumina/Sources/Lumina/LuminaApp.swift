@@ -94,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DevTools.syncTest()
                 return
             }
+            if args.contains("--boost-test") {
+                DevTools.boostTest()
+                return
+            }
+            if args.contains("--keys-test") {
+                DevTools.keysTest()
+                return
+            }
             if args.contains("--fit-test") {
                 DevTools.fitTest()
                 return

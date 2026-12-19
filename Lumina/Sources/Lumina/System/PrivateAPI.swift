@@ -38,6 +38,24 @@ enum PrivateAPI {
 
     static var hasDDC: Bool { avServiceCreate != nil && avServiceWriteI2C != nil && avServiceReadI2C != nil }
 
+    /// Đèn nền màn tích hợp (IORegistry, không phải API riêng): `user-accessible-max-nits` của nút `backlight`
+    /// là mức SDR tối đa, của `backlight-override` là mức tối đa khi tăng sáng (đo trên MacBook Pro M5 Pro:
+    /// 600 và 1000 nit). Số cố định 16.16, 4 byte little-endian.
+    static let builtInMaxNits: (sdr: Double, extended: Double)? = {
+        func nits(_ name: String) -> Double? {
+            let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching(name))
+            guard service != 0 else { return nil }
+            defer { IOObjectRelease(service) }
+            guard let data = IORegistryEntryCreateCFProperty(service, "user-accessible-max-nits" as CFString,
+                                                             kCFAllocatorDefault, 0)?.takeRetainedValue() as? Data,
+                  data.count >= 4 else { return nil }
+            let raw = data.prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
+            return raw > 0 ? Double(raw) / 65536 : nil
+        }
+        guard let sdr = nits("backlight"), let extended = nits("backlight-override"), extended > sdr else { return nil }
+        return (sdr, extended)
+    }()
+
     private static func symbol<T>(_ name: String, in path: String? = nil) -> T? {
         guard let handle = dlopen(path, RTLD_NOW), let ptr = dlsym(handle, name) else { return nil }
         return unsafeBitCast(ptr, to: T.self)

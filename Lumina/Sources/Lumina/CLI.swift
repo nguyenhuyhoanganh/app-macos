@@ -5,7 +5,7 @@ import LuminaCore
 /// Lệnh dòng lệnh để kiểm thử và tự động hoá:
 ///   Lumina list
 ///   Lumina get-brightness <displayID>
-///   Lumina set-brightness <displayID> <0-100>
+///   Lumina set-brightness <displayID> <0-100>   (thanh gộp: phần cứng + làm tối phần mềm)
 ///   Lumina set-resolution <displayID> <WxH> [--lowres]
 ///   Lumina login-item [on|off]      (chạy binary bên trong Lumina.app)
 ///   Lumina arrange <displayID> <x> <y>   (đặt màn vào toạ độ, tự hít cạnh)
@@ -66,10 +66,12 @@ enum CLI {
                 fputs("Cách dùng: Lumina set-brightness <displayID> <0-100>\n", stderr); return 2
             }
             let state = wait { await brightness.read(d) }
-            if state.kind == .software {
-                fputs("Màn này không có DDC; làm tối phần mềm chỉ giữ khi app đang chạy.\n", stderr); return 3
+            // Cùng thang gộp như thanh độ sáng (và BetterDisplay). Đoạn dưới là bảng gamma, mà bảng gamma
+            // của một tiến trình mất khi tiến trình thoát: CLI chỉ đặt được phần cứng.
+            if brightness.set(pct / 100, for: d, kind: state.kind).isDimmedInSoftware {
+                fputs("Dưới \(Int(state.kind.scale.dimmingPoint * 100))% là làm tối phần mềm, chỉ giữ khi app Lumina đang chạy "
+                      + "(thanh độ sáng hoặc phím F1/F2). Đã đặt đèn nền ở mức thấp nhất.\n", stderr)
             }
-            brightness.set(pct / 100, for: d, kind: state.kind)
             Thread.sleep(forTimeInterval: 0.3)  // đợi hàng đợi DDC gửi xong
             let after = wait { await brightness.read(d) }
             print(Int((after.value * 100).rounded()))

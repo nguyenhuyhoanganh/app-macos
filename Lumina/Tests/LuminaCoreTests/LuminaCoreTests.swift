@@ -316,6 +316,34 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
     }
 }
 
+@Suite struct RestoreArrangementTests {
+    let mac = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let kuy = CGRect(x: 1512, y: -214, width: 2560, height: 1440)
+
+    @Test func modeRevertPutsTheDisplayBackWhereItWas() {
+        // Đo thật: 4:3 (1600×1200) rồi hoàn tác về 2560×1440 → macOS để Kuycon ở y −218 thay vì −214.
+        let after = [UInt32(1): mac, 4: CGRect(x: 1512, y: -218, width: 2560, height: 1440)]
+        #expect(ArrangementPlanner.restoreOrigins(saved: [1: mac, 4: kuy], current: after)
+                == [1: CGPoint(x: 0, y: 0), 4: CGPoint(x: 1512, y: -214)])
+    }
+
+    @Test func waitsUntilTheOldSizeIsBack() {
+        let midway = [UInt32(1): mac, 4: CGRect(x: 1512, y: -218, width: 1600, height: 1200)]
+        #expect(ArrangementPlanner.restoreOrigins(saved: [1: mac, 4: kuy], current: midway) == nil)
+    }
+
+    @Test func nothingToDoWhenNothingMoved() {
+        #expect(ArrangementPlanner.restoreOrigins(saved: [1: mac, 4: kuy], current: [1: mac, 4: kuy]) == nil)
+    }
+
+    @Test func doesNotUndoAMainDisplayChangeOrAnUnpluggedDisplay() {
+        // Người dùng đổi màn chính trong lúc chờ hoàn tác: không kéo màn chính về như cũ.
+        let kuyMain = [UInt32(1): CGRect(x: -1512, y: 218, width: 1512, height: 982), 4: CGRect(x: 0, y: 0, width: 2560, height: 1440)]
+        #expect(ArrangementPlanner.restoreOrigins(saved: [1: mac, 4: kuy], current: kuyMain) == nil)
+        #expect(ArrangementPlanner.restoreOrigins(saved: [1: mac, 4: kuy], current: [1: mac]) == nil)
+    }
+}
+
 @Suite struct AspectRatioTests {
     // Mode thật (rút gọn) của Kuycon P27G và MacBook 14".
     let kuycon = [m(1, 1280, 1024), m(2, 1152, 870), m(3, 1600, 1200), m(4, 800, 600, hidpi: true),
@@ -359,10 +387,19 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
 }
 
 @Suite struct BrightnessSyncTests {
+    let mac = BrightnessModel(profile: .macBookXDR, scale: .apple)
+    let kuy = BrightnessModel(profile: .kuyconP27G, scale: .ddc)
+
     @Test func nitsRoundTrip() {
         for p in [NitsProfile.macBookXDR, .kuyconP27G, .externalSoftware] {
             for v in stride(from: 0.0, through: 1.0, by: 0.1) {
                 #expect(abs(p.value(forNits: p.nits(at: v)) - v) < 1e-9)
+            }
+        }
+        // Thanh gộp: cả đoạn làm tối phần mềm lẫn đoạn phần cứng đều đi được hai chiều.
+        for model in [mac, kuy, BrightnessModel(profile: .externalSoftware, scale: .softwareOnly)] {
+            for v in stride(from: 0.05, through: 1.0, by: 0.05) {
+                #expect(abs(model.value(forNits: model.nits(at: v)) - v) < 1e-6)
             }
         }
     }
@@ -375,26 +412,25 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
     }
 
     @Test func kuyconFollowsMacBookNits() {
-        // MacBook 56% ≈ 168 nit → Kuycon (50…500 nit tuyến tính) ≈ 26%.
-        let v = BrightnessSync.target(sourceValue: 0.56, source: .macBookXDR, target: .kuyconP27G)
-        let nits = NitsProfile.kuyconP27G.nits(at: v)
-        #expect(abs(nits - NitsProfile.macBookXDR.nits(at: 0.56)) < 1e-6)
-        #expect(v > 0.2 && v < 0.35)
+        let v = BrightnessSync.target(sourceValue: 0.56, source: mac, target: kuy)
+        #expect(abs(kuy.nits(at: v) - mac.nits(at: 0.56)) < 1e-6)
+        #expect(v > 0.5 && v < 0.6)   // trên điểm chia của DDC: chỉ đèn nền, chưa làm tối phần mềm
     }
 
-    @Test func clampsWhenTargetCannotGoThatDarkOrBright() {
-        #expect(BrightnessSync.target(sourceValue: 0.05, source: .macBookXDR, target: .kuyconP27G) == 0)
-        #expect(BrightnessSync.target(sourceValue: 1, source: .macBookXDR, target: .kuyconP27G) == 1)
+    @Test func darkerThanBacklightMinimumDimsInSoftware() {
+        // MacBook rất tối (dưới 50 nit tối thiểu của đèn nền Kuycon): Kuycon không đứng yên nữa mà
+        // làm tối phần mềm (nửa dưới thanh) cho bằng số nit.
+        let v = BrightnessSync.target(sourceValue: 0.2, source: mac, target: kuy)
+        #expect(v > 0 && v < 0.5)
+        #expect(abs(kuy.nits(at: v) - mac.nits(at: 0.2)) < 1e-6)
+        #expect(BrightnessSync.limit(sourceValue: 0.2, source: mac, target: kuy) == .none)
     }
 
-    @Test func sourceBrighterOrDarkerThanTargetCanReach() {
+    @Test func sourceBrighterThanTargetCanReach() {
         // MacBook 100% = 600 nit > Kuycon tối đa 500 → Kuycon kịch max, MacBook vẫn kéo tiếp được.
-        #expect(BrightnessSync.limit(sourceValue: 1, source: .macBookXDR, target: .kuyconP27G) == .atMax)
-        #expect(BrightnessSync.target(sourceValue: 1, source: .macBookXDR, target: .kuyconP27G) == 1)
-        // MacBook rất tối (< 50 nit) → Kuycon đứng ở mức tối nhất.
-        #expect(BrightnessSync.limit(sourceValue: 0.2, source: .macBookXDR, target: .kuyconP27G) == .atMin)
-        #expect(BrightnessSync.target(sourceValue: 0.2, source: .macBookXDR, target: .kuyconP27G) == 0)
-        #expect(BrightnessSync.limit(sourceValue: 0.6, source: .macBookXDR, target: .kuyconP27G) == .none)
+        #expect(BrightnessSync.limit(sourceValue: 1, source: mac, target: kuy) == .atMax)
+        #expect(BrightnessSync.target(sourceValue: 1, source: mac, target: kuy) == 1)
+        #expect(BrightnessSync.limit(sourceValue: 0.6, source: mac, target: kuy) == .none)
     }
 
     @Test func draggingToTheEndsIsNotCalibration() {
@@ -405,10 +441,10 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
 
     @Test func manualAdjustmentBecomesRelativeOffset() {
         // Đang đồng bộ, người dùng kéo Kuycon sáng hơn cho khớp mắt → lần sau vẫn giữ độ lệch đó.
-        var kuy = NitsProfile.kuyconP27G
-        kuy.ratio = BrightnessSync.ratio(sourceValue: 0.56, source: .macBookXDR, targetValue: 0.4, target: kuy)
-        #expect(kuy.ratio > 1)
-        #expect(abs(BrightnessSync.target(sourceValue: 0.56, source: .macBookXDR, target: kuy) - 0.4) < 1e-9)
+        var k = kuy
+        k.profile.ratio = BrightnessSync.ratio(sourceValue: 0.56, source: mac, targetValue: 0.6, target: k)
+        #expect(k.profile.ratio > 1)
+        #expect(abs(BrightnessSync.target(sourceValue: 0.56, source: mac, target: k) - 0.6) < 1e-9)
     }
 
     @Test func defaultsByDisplay() {
@@ -419,6 +455,98 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
         #expect(NitsProfile.defaults(name: "Built-in Retina Display", isBuiltIn: true, hardwareControl: false, hdrHeadroom: 16) == .macBookXDR)
         #expect(NitsProfile.defaults(name: "Built-in Retina Display", isBuiltIn: true, hardwareControl: false, hdrHeadroom: 1) == .builtIn)
         #expect(NitsProfile.defaults(name: "DELL U2720Q", isBuiltIn: false, hardwareControl: true) == .externalDDC)
+    }
+}
+
+/// Số đo thật từ BetterDisplay 5.2.1 (CLI: `set -combinedBrightness=x` rồi đọc `hardwareBrightness`,
+/// `softwareBrightness`), MacBook Pro + Kuycon P27G, 19/12/2026. BetterDisplay in 3 chữ số thập phân.
+@Suite struct CombinedBrightnessTests {
+    func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.0015 }
+
+    @Test func ddcMatchesBetterDisplay() {
+        let measured: [(Double, Double, Double)] = [   // giá trị gộp, phần cứng, phần mềm
+            (0, 0, 0), (0.1, 0, 0.2), (0.25, 0, 0.5), (0.4, 0, 0.8), (0.5, 0, 1),
+            (0.55, 0.1, 1), (0.625, 0.25, 1), (0.75, 0.5, 1), (0.9, 0.8, 1), (1, 1, 1),
+        ]
+        for (c, hw, sw) in measured {
+            let p = CombinedBrightness.ddc.split(c)
+            #expect(close(p.hardware, hw) && close(p.software, sw), "gộp \(c): \(p)")
+            #expect(close(CombinedBrightness.ddc.value(hardware: hw, software: sw), c))
+        }
+    }
+
+    @Test func appleMatchesBetterDisplay() {
+        let measured: [(Double, Double, Double)] = [
+            (0.02, 0.01, 0.061), (0.05, 0.01, 0.184), (0.1, 0.01, 0.388), (0.15, 0.01, 0.592),
+            (0.2, 0.01, 0.796), (0.22, 0.01, 0.878), (0.24, 0.01, 0.959), (0.25, 0.01, 1),
+            (0.26, 0.023, 1), (0.3, 0.076, 1), (0.4, 0.208, 1), (0.5, 0.34, 1), (0.55, 0.406, 1),
+            (0.625, 0.505, 1), (0.75, 0.67, 1), (0.9, 0.868, 1), (1, 1, 1),
+        ]
+        for (c, hw, sw) in measured {
+            let p = CombinedBrightness.apple.split(c)
+            #expect(close(p.hardware, hw) && close(p.software, sw), "gộp \(c): \(p)")
+            #expect(abs(CombinedBrightness.apple.value(hardware: p.hardware, software: p.software) - c) < 1e-9)
+        }
+        #expect(CombinedBrightness.apple.split(0).software == 0)
+    }
+
+    @Test func softwareOnlyIsTheWholeBar() {
+        #expect(CombinedBrightness.softwareOnly.split(0.3) == .init(hardware: 1, software: 0.3))
+        #expect(CombinedBrightness.softwareOnly.split(1) == .init(hardware: 1, software: 1))
+        #expect(CombinedBrightness.softwareOnly.value(hardware: 1, software: 0.3) == 0.3)
+    }
+
+    @Test func hardwareChangedOutsideReadsBack() {
+        // macOS đặt màn tích hợp 0,505 (Control Center…) → thanh gộp 0,625; thấp hơn mức tối thiểu → điểm chia.
+        #expect(close(CombinedBrightness.apple.value(hardware: 0.505, software: 1), 0.625))
+        #expect(CombinedBrightness.apple.value(hardware: 0, software: 1) == 0.25)
+    }
+}
+
+@Suite struct BrightnessKeyTests {
+    @Test func stepsAreOneChicletOrAQuarter() {
+        #expect(BrightnessStep.next(0.5, up: true, fine: false) == 0.5625)
+        #expect(BrightnessStep.next(0.5, up: false, fine: false) == 0.4375)
+        #expect(BrightnessStep.next(0.5, up: true, fine: true) == 0.515625)
+        #expect(BrightnessStep.next(1, up: true, fine: false) == 1)
+        #expect(BrightnessStep.next(0, up: false, fine: false) == 0)
+    }
+
+    @Test func offGridValueSnapsToTheNearestChicletFirst() {
+        // 0,438 (≈ 7 ô) lên → 8 ô; xuống → 6 ô: mỗi lần bấm luôn thấy đổi ít nhất nửa ô.
+        #expect(BrightnessStep.next(0.438, up: true, fine: false) == 0.5)
+        #expect(BrightnessStep.next(0.438, up: false, fine: false) == 0.375)
+        #expect(BrightnessStep.next(0.47, up: true, fine: false) == 0.5625)
+    }
+
+    @Test func parsesSystemDefinedBrightnessKeys() {
+        // NX_SUBTYPE_AUX_CONTROL_BUTTONS = 8; data1 = mã phím << 16 | trạng thái << 8 | lặp.
+        #expect(MediaKey.brightness(subtype: 8, data1: 2 << 16 | 0xA << 8) == .init(key: .up, isDown: true, isRepeat: false))
+        #expect(MediaKey.brightness(subtype: 8, data1: 3 << 16 | 0xA << 8 | 1) == .init(key: .down, isDown: true, isRepeat: true))
+        #expect(MediaKey.brightness(subtype: 8, data1: 3 << 16 | 0xB << 8) == .init(key: .down, isDown: false, isRepeat: false))
+        #expect(MediaKey.brightness(subtype: 8, data1: 0 << 16 | 0xA << 8) == nil)   // phím âm lượng
+        #expect(MediaKey.brightness(subtype: 7, data1: 2 << 16 | 0xA << 8) == nil)
+    }
+
+    @Test func modifiersFollowMacOS() {
+        #expect(MediaKey.action(shift: false, option: false, command: false, control: false) == .adjust(fine: false))
+        #expect(MediaKey.action(shift: true, option: true, command: false, control: false) == .adjust(fine: true))
+        // Option: macOS mở Cài đặt Màn hình; Command + F1: bật/tắt phản chiếu → để macOS lo.
+        #expect(MediaKey.action(shift: false, option: true, command: false, control: false) == .passThrough)
+        #expect(MediaKey.action(shift: false, option: false, command: true, control: false) == .passThrough)
+        #expect(MediaKey.action(shift: false, option: false, command: false, control: true) == .passThrough)
+    }
+
+    @Test func picksTheDisplayUnderThePointer() {
+        let frames: [(id: UInt32, frame: CGRect)] = [
+            (1, CGRect(x: 0, y: 0, width: 1512, height: 982)),
+            (4, CGRect(x: -320, y: -1440, width: 2560, height: 1440)),
+        ]
+        #expect(PointerDisplay.display(at: CGPoint(x: 700, y: 500), in: frames) == 1)
+        #expect(PointerDisplay.display(at: CGPoint(x: 100, y: -10), in: frames) == 4)
+        // Mép phải/dưới không nằm trong CGRect: vẫn lấy màn gần nhất.
+        #expect(PointerDisplay.display(at: CGPoint(x: 1512, y: 981), in: frames) == 1)
+        #expect(PointerDisplay.display(at: .zero, in: [(id: UInt32, frame: CGRect)]()) == nil)
     }
 }
 
@@ -501,5 +629,65 @@ func m(_ id: Int32, _ w: Int, _ h: Int, hidpi: Bool = false, hz: Double = 60, gu
         c.popoverAutoClosed(at: 10, mouse: icon)
         let opens = c.shouldOpen(at: 12, mouse: icon)
         #expect(opens)
+    }
+}
+
+@Suite struct BrightnessBoostTests {
+    /// MacBook Pro XDR: 600 nit SDR → tối đa 1000 nit (`user-accessible-max-nits` trong IORegistry).
+    let xdr = BrightnessBoost(maxFactor: 1000.0 / 600.0, scale: .apple)
+
+    @Test func extendsTheBarWithTheSameSlope() {
+        // ×1,667 theo thanh cảm nhận (mũ 2,2) là phần cứng 1 → 1,261, cùng độ dốc 1,32 của đoạn phần cứng.
+        #expect(abs(xdr.extent - 1.198) < 0.001)
+        #expect(abs(xdr.neutralPosition - 0.8347) < 0.001)
+        #expect(xdr.factor(atCombined: 1) == 1)
+        #expect(xdr.factor(atCombined: 0.7) == 1)
+        #expect(abs(xdr.factor(atCombined: xdr.extent) - 1000.0 / 600) < 1e-9)
+        for f in [1.1, 1.3, 1.6] {
+            #expect(abs(xdr.factor(atCombined: xdr.combined(forFactor: f)) - f) < 1e-9)
+        }
+    }
+
+    @Test func boostedModelReachesThousandNits() {
+        let boosted = BrightnessModel(profile: .macBookXDR, scale: .apple, boost: xdr)
+        let plain = BrightnessModel(profile: .macBookXDR, scale: .apple)
+        #expect(abs(boosted.nits(at: 1) - 1000) < 1e-6)
+        #expect(abs(boosted.nits(at: xdr.neutralPosition) - 600) < 1e-6)
+        #expect(abs(boosted.maxNits - 1000) < 1e-6)
+        // Dưới 100% giống hệt thanh thường, chỉ co lại theo vị trí.
+        #expect(abs(boosted.nits(at: 0.5 * xdr.neutralPosition) - plain.nits(at: 0.5)) < 1e-9)
+        for nits in [0.5, 120, 600, 800, 1000] {
+            #expect(abs(boosted.nits(at: boosted.value(forNits: nits)) - nits) < 1e-6)
+        }
+    }
+
+    @Test func keysStopAtNeutral() {
+        let n = xdr.neutralPosition
+        #expect(BrightnessStep.next(0.8125, up: true, fine: false, stops: [n]) == n)
+        #expect(BrightnessStep.next(n, up: true, fine: false, stops: [n]) == 0.875)
+        #expect(BrightnessStep.next(0.875, up: false, fine: false, stops: [n]) == n)
+        #expect(BrightnessStep.next(n, up: false, fine: false, stops: [n]) == 0.75)
+    }
+}
+
+@Suite struct SavedBrightnessTests {
+    @Test func dimmingComesBackOnlyWhileBacklightIsAtTheBottom() {
+        #expect(SavedBrightness.restore(saved: 0.6, hardware: 0, scale: .ddc, boostAvailable: false) == 0.6)
+        #expect(SavedBrightness.restore(saved: 0.6, hardware: 0.3, scale: .ddc, boostAvailable: false) == nil)
+        #expect(SavedBrightness.restore(saved: 0.6, hardware: 0.01, scale: .apple, boostAvailable: false) == 0.6)
+        // Trong lúc Lumina tắt, macOS (hay người dùng) đã đổi độ sáng: phần cứng thắng.
+        #expect(SavedBrightness.restore(saved: 0.6, hardware: 0.4, scale: .apple, boostAvailable: false) == nil)
+        #expect(SavedBrightness.restore(saved: 0.3, hardware: 1, scale: .softwareOnly, boostAvailable: false) == 0.3)
+    }
+
+    @Test func neverRestoresABlackScreen() {
+        #expect(SavedBrightness.restore(saved: 0, hardware: 0, scale: .ddc, boostAvailable: false) == SavedBrightness.minimumRestored)
+    }
+
+    @Test func boostComesBackOnlyAtFullBacklight() {
+        #expect(SavedBrightness.restore(saved: 1.4, hardware: 1, scale: .apple, boostAvailable: true) == 1.4)
+        #expect(SavedBrightness.restore(saved: 1.4, hardware: 0.7, scale: .apple, boostAvailable: true) == nil)
+        #expect(SavedBrightness.restore(saved: 1.4, hardware: 1, scale: .apple, boostAvailable: false) == nil)
+        #expect(SavedBrightness.restore(saved: 1, hardware: 0.5, scale: .apple, boostAvailable: true) == nil)
     }
 }
