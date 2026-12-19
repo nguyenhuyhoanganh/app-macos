@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Vẽ icon Ledge (hình vuông viền liền, một cục vuông nhỏ ở góc trên-trái) bằng CoreGraphics, xuất
+// Vẽ icon Ledge (khung vuông viền liền, một cục vuông kính ở góc trên-trái) bằng CoreGraphics, xuất
 // Resources/AppIcon.icns, PNG các cỡ vào Resources/Icons/ và icon cho Alfred, Raycast.
 // Hình vuông có tâm ở (512, 512); cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
 // Chạy: swift scripts/make-icon.swift
@@ -53,56 +53,98 @@ struct Mark {
     }
 }
 
+/// Bảng màu: nền chuyển chéo ba màu, màu bóng đổ cùng tông nền, cục vuông và quầng sáng của nó.
 struct Style {
-    var plateTop: UInt32, plateBottom: UInt32, line: UInt32, blockTop: UInt32, blockBottom: UInt32, lineShadow: CGFloat
+    var plateLight: UInt32, plateMid: UInt32, plateDeep: UInt32
+    /// Màu bóng đổ (tông đậm của nền, đẹp hơn bóng xám).
+    var shade: UInt32
+    var blockTop: UInt32, blockBottom: UInt32, blockGlow: UInt32
 }
-let style = Style(plateTop: 0x5B8CFF, plateBottom: 0x2B45E0, line: 0xFFFFFF, blockTop: 0xFFD75E, blockBottom: 0xFFB020, lineShadow: 0.30)
+/// Nền cam san hô chuyển sang hồng, cục vuông xanh bạc hà như kính (màu bổ sung nên nổi bật).
+let style = Style(plateLight: 0xFFB36B, plateMid: 0xFF6A55, plateDeep: 0xE0306E, shade: 0x6E0F2E,
+                  blockTop: 0x9BFFE4, blockBottom: 0x1FC9A4, blockGlow: 0x6FFFE0)
 
 func drawIcon(in ctx: CGContext, size: CGFloat) {
     let k = size / 1024
+    let detailed = size >= 64 // cỡ nhỏ bỏ vệt sáng, kính mờ để hình không bị nhoè
     ctx.translateBy(x: 0, y: size)
     ctx.scaleBy(x: k, y: -k)
 
+    func gradient(_ stops: [(CGColor, CGFloat)]) -> CGGradient {
+        CGGradient(colorsSpace: sRGB, colors: stops.map(\.0) as CFArray, locations: stops.map(\.1))!
+    }
+    func clipped(_ path: CGPath, _ draw: () -> Void) {
+        ctx.saveGState(); ctx.addPath(path); ctx.clip(); draw(); ctx.restoreGState()
+    }
     func fill(_ path: CGPath, _ c: CGColor) { ctx.addPath(path); ctx.setFillColor(c); ctx.fillPath() }
     func fill(_ path: CGPath, top: CGColor, bottom: CGColor) {
         let b = path.boundingBox
-        ctx.saveGState()
-        ctx.addPath(path); ctx.clip()
-        ctx.drawLinearGradient(CGGradient(colorsSpace: sRGB, colors: [top, bottom] as CFArray, locations: [0, 1])!,
-                               start: CGPoint(x: b.midX, y: b.minY), end: CGPoint(x: b.midX, y: b.maxY), options: [])
-        ctx.restoreGState()
+        clipped(path) {
+            ctx.drawLinearGradient(gradient([(top, 0), (bottom, 1)]), start: CGPoint(x: b.midX, y: b.minY),
+                                   end: CGPoint(x: b.midX, y: b.maxY), options: [])
+        }
     }
     /// Bóng đổ xuống dưới. Offset và blur của CoreGraphics không theo CTM nên tự nhân tỉ lệ.
-    func shadowed(_ path: CGPath, _ c: CGColor, drop: CGFloat, blur: CGFloat, shadow: CGColor) {
+    func shadow(_ drop: CGFloat, _ blur: CGFloat, _ c: CGColor, _ draw: () -> Void) {
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -drop * k), blur: blur * k, color: shadow)
-        fill(path, c)
+        ctx.setShadow(offset: CGSize(width: 0, height: -drop * k), blur: blur * k, color: c)
+        draw()
         ctx.restoreGState()
     }
     /// Viền phản sáng phía trong, sáng ở trên và mờ dần xuống dưới.
     func rim(_ path: CGPath, width: CGFloat, top: CGFloat, bottom: CGFloat) {
-        ctx.saveGState()
-        ctx.addPath(path); ctx.clip()
-        fill(path.copy(strokingWithWidth: width * 2, lineCap: .butt, lineJoin: .round, miterLimit: 1),
-             top: color(0xFFFFFF, top), bottom: color(0xFFFFFF, bottom))
-        ctx.restoreGState()
+        clipped(path) {
+            fill(path.copy(strokingWithWidth: width * 2, lineCap: .butt, lineJoin: .round, miterLimit: 1),
+                 top: color(0xFFFFFF, top), bottom: color(0xFFFFFF, bottom))
+        }
     }
 
-    // Nền.
+    // Nền: chuyển chéo ba màu, một vùng sáng ở góc trên-trái, tối dần ở đáy.
     let plate = square(824, 186)
-    shadowed(plate, color(style.plateBottom), drop: 14, blur: 30, shadow: color(0x0B1640, 0.30))
-    fill(plate, top: color(style.plateTop), bottom: color(style.plateBottom))
-    rim(plate, width: 5, top: 0.75, bottom: 0.10)
+    shadow(16, 34, color(style.shade, 0.35)) { fill(plate, color(style.plateDeep)) }
+    clipped(plate) {
+        ctx.drawLinearGradient(gradient([(color(style.plateLight), 0), (color(style.plateMid), 0.5),
+                                         (color(style.plateDeep), 1)]),
+                               start: CGPoint(x: 160, y: 100), end: CGPoint(x: 864, y: 924), options: [])
+        if detailed {
+            ctx.drawRadialGradient(gradient([(color(0xFFFFFF, 0.30), 0), (color(0xFFFFFF, 0), 1)]),
+                                   startCenter: CGPoint(x: 340, y: 190), startRadius: 0,
+                                   endCenter: CGPoint(x: 340, y: 190), endRadius: 640, options: [])
+            ctx.drawLinearGradient(gradient([(color(style.shade, 0), 0), (color(style.shade, 0.16), 1)]),
+                                   start: CGPoint(x: 512, y: 600), end: CGPoint(x: 512, y: 924), options: [])
+        }
+    }
+    rim(plate, width: 5, top: 0.8, bottom: 0.08)
 
     let mark = Mark.fitting(size)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -8 * k), blur: 20 * k, color: color(0x0A1550, style.lineShadow))
-    ctx.setFillColor(color(style.line))
-    ctx.addPath(mark.frame); ctx.fillPath(using: .evenOdd)
-    ctx.restoreGState()
 
-    shadowed(mark.blockPath, color(style.blockBottom), drop: 8, blur: 20, shadow: color(0x0A1550, style.lineShadow))
-    fill(mark.blockPath, top: color(style.blockTop), bottom: color(style.blockBottom))
+    // Lớp kính mờ bên trong khung.
+    if detailed {
+        let inside = square(mark.side - 2 * mark.line, max(mark.radius - mark.line, 0))
+        fill(inside, top: color(0xFFFFFF, 0.20), bottom: color(0xFFFFFF, 0.06))
+    }
+
+    // Khung trắng, bóng đổ cùng tông nền.
+    shadow(10, 26, color(style.shade, 0.32)) {
+        ctx.addPath(mark.frame); ctx.setFillColor(color(0xFFFFFF)); ctx.fillPath(using: .evenOdd)
+    }
+
+    // Cục vuông: quầng sáng, thân chuyển màu, vệt phản sáng nửa trên, viền sáng.
+    let block = mark.blockPath, bb = block.boundingBox
+    if detailed {
+        shadow(0, 70, color(style.blockGlow, 0.55)) { fill(block, color(style.blockBottom)) }
+    }
+    shadow(12, 26, color(style.shade, 0.40)) { fill(block, color(style.blockBottom)) }
+    fill(block, top: color(style.blockTop), bottom: color(style.blockBottom))
+    if detailed {
+        clipped(block) {
+            let shine = CGPath(roundedRect: CGRect(x: bb.minX + 10, y: bb.minY + 8, width: bb.width - 20,
+                                                   height: bb.height * 0.46),
+                               cornerWidth: 40, cornerHeight: 40, transform: nil)
+            fill(shine, top: color(0xFFFFFF, 0.65), bottom: color(0xFFFFFF, 0))
+        }
+        rim(block, width: 4, top: 0.95, bottom: 0.35)
+    }
 }
 
 func png(size: Int) -> Data {

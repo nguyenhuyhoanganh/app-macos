@@ -74,7 +74,7 @@ Cùng cơ chế với Dropover (global monitor `leftMouseDragged` + `changeCount
 |---|---|
 | <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt=""> | Cùng hình, một màu (ảnh template), tự đổi theo thanh menu sáng/tối |
 
-Hình vuông viền liền là cái kệ, cục vuông nhỏ ở góc trên bên trái là thứ bạn vừa đặt lên. Khung nằm đúng tâm; cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
+Hình vuông viền liền là cái kệ, cục vuông nhỏ ở góc trên bên trái là thứ bạn vừa đặt lên. Nền chuyển cam san hô sang hồng có vùng sáng và chiều sâu, trong khung là lớp kính mờ, cục vuông màu xanh bạc hà bóng như kính. Khung nằm đúng tâm; cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
 
 - `scripts/make-icon.swift`: nguồn của icon, vẽ bằng CoreGraphics, xuất `Resources/AppIcon.icns`, PNG các cỡ và icon cho Alfred, Raycast. Đổi icon: sửa file đó rồi chạy `swift scripts/make-icon.swift`.
 - `Resources/AppIcon.icns`: icon đóng vào app (đã commit sẵn, build không cần sinh lại).
