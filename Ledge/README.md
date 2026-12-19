@@ -72,13 +72,13 @@ Cùng cơ chế với Dropover (global monitor `leftMouseDragged` + `changeCount
 
 | Icon app | Icon thanh menu |
 |---|---|
-| <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt=""> | Cùng hình, một màu (ảnh template), tự đổi theo thanh menu sáng/tối |
+| <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt=""> | Hình vuông bo tròn viền liền, một cục vuông bo tròn ở góc trên bên trái; một màu (ảnh template), tự đổi theo thanh menu sáng/tối |
 
-Hình vuông viền liền là cái kệ, cục vuông nhỏ ở góc trên bên trái là thứ bạn vừa đặt lên. Nền chuyển cam san hô sang hồng có vùng sáng và chiều sâu, trong khung là lớp kính mờ, cục vuông màu xanh bạc hà bóng như kính. Khung nằm đúng tâm; cỡ 16 và 32 px canh nét đúng điểm ảnh để không bị nhoè.
+Icon app là hai quyển vở nghiêng chéo nhau, đè lên nhau như biểu tượng copy/paste, tất cả một tông than chì: nền đậm, quyển sau xám nhạt hơn, quyển trước gần trắng ánh xám có gáy và dòng chữ cùng màu nền. Hai quyển cùng cỡ, nghiêng đối xứng một góc như nhau và cả cụm được căn vào đúng tâm nên icon cân; cỡ nhỏ bỏ chi tiết để không bị nhoè.
 
 - `scripts/make-icon.swift`: nguồn của icon, vẽ bằng CoreGraphics, xuất `Resources/AppIcon.icns`, PNG các cỡ và icon cho Alfred, Raycast. Đổi icon: sửa file đó rồi chạy `swift scripts/make-icon.swift`.
 - `Resources/AppIcon.icns`: icon đóng vào app (đã commit sẵn, build không cần sinh lại).
-- Icon thanh menu vẽ bằng code trong `Sources/Ledge/System/MenuBarIcon.swift`, cùng hình học với icon app.
+- Icon thanh menu vẽ bằng code trong `Sources/Ledge/System/MenuBarIcon.swift` (khung 15 pt, viền 1,25 pt, cục vuông 4,5 pt, canh đúng điểm ảnh trên màn Retina).
 
 ## Build
 
