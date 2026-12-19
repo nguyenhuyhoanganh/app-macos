@@ -9,12 +9,10 @@ struct LivewallApp: App {
     var body: some Scene {
         let model = delegate.model
         let isVisible = !model.state.hidesMenuBarIcon
-        MenuBarExtra(
-            "Livewall",
-            systemImage: "play.rectangle.on.rectangle",
-            isInserted: Binding(get: { isVisible }, set: { model.setHidesMenuBarIcon(!$0) })
-        ) {
+        MenuBarExtra(isInserted: Binding(get: { isVisible }, set: { model.setHidesMenuBarIcon(!$0) })) {
             MenuBarContent(model: model, openWindow: delegate.showMainWindow, quit: delegate.quit)
+        } label: {
+            Image(nsImage: MenuBarIcon.image)
         }
         .commands {
             CommandGroup(replacing: .appTermination) {

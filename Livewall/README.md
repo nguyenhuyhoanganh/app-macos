@@ -19,10 +19,12 @@
 
 <img src="Resources/Icons/AppIcon-128.png" width="96" alt="Icon app"> <img src="Resources/Icons/AppIcon-64.png" width="48" alt=""> <img src="Resources/Icons/AppIcon-32.png" width="24" alt=""> <img src="Resources/Icons/AppIcon-16.png" width="16" alt="">
 
+Biểu tượng là các vòng chấm toả ra từ tâm như gợn nước: một chấm giữa, sáu chấm quanh, mười hai chấm ngoài cùng. Trên icon app, nền màu than chì, chấm giữa trắng, các chấm còn lại mang màu theo vòng màu.
+
 - `Resources/AppIcon.icns`: icon đóng vào app (đã commit sẵn, build không cần sinh lại).
 - `Resources/Icons/`: PNG các cỡ để xem.
 - Hình vẽ nằm trong `scripts/make-icon.swift`. Đổi icon: sửa file đó rồi chạy `scripts/make-icon.sh`.
-- Icon trên thanh menu là SF Symbol `play.rectangle.on.rectangle`.
+- Icon trên thanh menu cùng hình đó, vẽ bằng code trong `Sources/Livewall/Views/MenuBarIcon.swift` (ảnh template, macOS tự đổi màu theo thanh menu sáng/tối).
 
 ## Build
 

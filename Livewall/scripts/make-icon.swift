@@ -1,5 +1,6 @@
-// Draws the 1024pt app icon: a light glass tile with two screens, the front one blue
-// with a play button. Run through scripts/make-icon.sh, which builds the .icns.
+// Draws the 1024pt app icon: a graphite tile with the Livewall mark, rings of dots spreading
+// from a centre like a ripple, each dot coloured by its place on a colour wheel. The menu bar icon (Sources/Livewall/Views/MenuBarIcon.swift)
+// is the same mark. Run through scripts/make-icon.sh, which builds the .icns.
 import AppKit
 
 let size = 1024
@@ -53,58 +54,50 @@ NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
 let body = squircle(center: CGPoint(x: 512, y: 512), half: 412, radius: 280)
 NSGraphicsContext.saveGraphicsState()
 shadow(alpha: 0.32, blur: 28, y: -12).set()
-rgb(0xd6dbe4).setFill()
+rgb(0x141416).setFill()
 body.fill()
 NSGraphicsContext.restoreGraphicsState()
 
 NSGraphicsContext.saveGraphicsState()
 body.addClip()
-NSGradient(starting: rgb(0xfbfbfd), ending: rgb(0xd6dbe4))!.draw(in: body.bounds, angle: -90)
-NSGradient(starting: rgb(0xffffff, 0.5), ending: rgb(0xffffff, 0))!
+NSGradient(starting: rgb(0x3c3c42), ending: rgb(0x141416))!.draw(in: body.bounds, angle: -90)
+NSGradient(starting: rgb(0xffffff, 0.08), ending: rgb(0xffffff, 0))!
     .draw(in: CGRect(x: 100, y: 512, width: 824, height: 412), angle: -90)
 
-func screen(_ rect: CGRect) -> NSBezierPath { NSBezierPath(roundedRect: rect, xRadius: 56, yRadius: 56) }
-let back = screen(CGRect(x: 236, y: 418, width: 480, height: 312))
-let front = screen(CGRect(x: 308, y: 316, width: 480, height: 312))
+// The mark, 560pt across: one dot in the middle, six around it, twelve further out,
+// each ring starting straight up. Same rings as MenuBarIcon, in a 100-unit box.
+let rings: [(count: Int, distance: CGFloat, radius: CGFloat)] = [(1, 0, 9), (6, 25, 6), (12, 42, 4.2)]
+let markRect = CGRect(x: 512 - 280, y: 512 - 280, width: 560, height: 560)
+let scale = markRect.width / 100
 
-rgb(0x0a84ff, 0.10).setFill()
-back.fill()
-back.lineWidth = 7
-rgb(0x0a84ff, 0.34).setStroke()
-back.stroke()
-
+// White in the middle; around it each dot takes the hue of its angle, red straight up and
+// turning anticlockwise, softer on the inner ring. One soft shadow under the whole mark.
+let context = NSGraphicsContext.current!.cgContext
 NSGraphicsContext.saveGraphicsState()
-shadow(alpha: 0.28, blur: 30, y: -10).set()
-rgb(0x5e5ce6).setFill()
-front.fill()
+let markShadow = NSShadow()
+markShadow.shadowColor = rgb(0x000000, 0.5)
+markShadow.shadowBlurRadius = 20
+markShadow.shadowOffset = NSSize(width: 0, height: -8)
+markShadow.set()
+context.beginTransparencyLayer(auxiliaryInfo: nil)
+for (index, ring) in rings.enumerated() {
+    for k in 0..<ring.count {
+        let angle = CGFloat.pi / 2 + 2 * .pi * CGFloat(k) / CGFloat(ring.count)
+        let x = markRect.midX + ring.distance * cos(angle) * scale
+        let y = markRect.midY + ring.distance * sin(angle) * scale
+        let r = ring.radius * scale
+        let hue = CGFloat(k) / CGFloat(ring.count)
+        let color = index == 0 ? NSColor.white : NSColor(hue: hue, saturation: index == 1 ? 0.5 : 0.72, brightness: 1, alpha: 1)
+        color.usingColorSpace(.sRGB)!.setFill()
+        NSBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)).fill()
+    }
+}
+context.endTransparencyLayer()
 NSGraphicsContext.restoreGraphicsState()
-
-NSGraphicsContext.saveGraphicsState()
-front.addClip()
-NSGradient(starting: rgb(0x40a9ff), ending: rgb(0x5e5ce6))!.draw(in: front.bounds, angle: -90)
-NSGradient(starting: rgb(0xffffff, 0.22), ending: rgb(0xffffff, 0))!
-    .draw(in: CGRect(x: 308, y: 472, width: 480, height: 156), angle: -90)
-NSGraphicsContext.restoreGraphicsState()
-front.lineWidth = 7
-rgb(0xffffff, 0.85).setStroke()
-front.stroke()
-
-// A filled triangle stroked with round joins, so its corners are softened.
-let play = NSBezierPath()
-play.move(to: CGPoint(x: 512, y: 404))
-play.line(to: CGPoint(x: 512, y: 540))
-play.line(to: CGPoint(x: 624, y: 472))
-play.close()
-play.lineJoinStyle = .round
-play.lineWidth = 22
-NSColor.white.setFill()
-NSColor.white.setStroke()
-play.fill()
-play.stroke()
 
 // A thin bright rim just inside the edge.
 body.lineWidth = 8
-rgb(0xffffff, 0.6).setStroke()
+rgb(0xffffff, 0.14).setStroke()
 body.stroke()
 NSGraphicsContext.restoreGraphicsState()
 
