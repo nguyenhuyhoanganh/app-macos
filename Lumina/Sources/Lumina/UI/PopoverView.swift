@@ -29,6 +29,9 @@ struct PopoverView: View {
                 if let error = app.errorMessage {
                     ErrorBanner(message: error).padding(.horizontal, 10).padding(.top, 8).transition(.opacity)
                 }
+                if app.brightnessKeys && !app.keysActive {
+                    KeyPermissionBanner().padding(.horizontal, 10).padding(.top, 8).transition(.opacity)
+                }
                 footer
             }
             .measure { chrome.bottom = $0 }
@@ -38,6 +41,7 @@ struct PopoverView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.onContentResize?($0) }
         .animation(Self.expand, value: app.pending != nil)
         .animation(Self.expand, value: app.errorMessage)
+        .animation(Self.expand, value: app.keysActive)
         .onAppear { app.registry.reload(); app.refreshBrightness(); app.refreshLoginItem() }
         .onChange(of: chrome) {
             // padding giữa các thẻ: 8 pt mỗi khe

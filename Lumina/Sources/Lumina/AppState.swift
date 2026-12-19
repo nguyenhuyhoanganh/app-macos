@@ -80,6 +80,8 @@ final class AppState {
         }
         keyService.onStatusChange = { [weak self] in self?.keysActive = self?.keyService.isActive ?? false }
         keyService.setEnabled(brightnessKeys)
+        // Đợi tap kịp tạo (nếu đã có quyền) rồi mới quyết định có cần hỏi không.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.promptForKeyPermissionIfNeeded() }
         nitsProfiles = Self.loadProfiles()
         defer { updateSyncTimer() }
         registry.onChange = { [weak self] in self?.displaysChanged() }
@@ -313,14 +315,35 @@ final class AppState {
         let stops = state.boost.map { [$0.neutralPosition] } ?? []
         setBrightness(BrightnessStep.next(state.value, up: up, fine: fine, stops: stops), for: target)
         if let shown = brightness[pointed.id] {
-            osd.show(value: shown.value, percent: shown.percent(),
-                     title: target.id == pointed.id ? pointed.name : "\(pointed.name) · đồng bộ",
-                     dimmed: shown.isDimmedInSoftware, boosted: shown.isBoosted, on: pointed.id)
+            osd.show(value: shown.value, percent: shown.percent(), symbol: pointed.isBuiltIn ? "sun.max.fill" : "display",
+                     dimmed: shown.isDimmedInSoftware, boosted: shown.isBoosted)
         }
         return true
     }
 
     func openAccessibilitySettings() { keyService.requestPermission() }
+
+    /// Mở Lumina mà phím độ sáng chưa có quyền (lần đầu, hoặc sau khi cập nhật — app ký ad-hoc nên macOS coi
+    /// bản mới là app khác): hỏi một lần cho mỗi bản cài, nút "Cấp quyền" đưa thẳng tới trang xin quyền.
+    /// Chỉ với bản trong /Applications: bản chạy kiểm thử không bật hộp thoại chặn luồng chính.
+    private func promptForKeyPermissionIfNeeded() {
+        guard brightnessKeys, !keysActive, Bundle.main.bundlePath.hasPrefix("/Applications/"),
+              let exe = Bundle.main.executableURL,
+              let built = (try? exe.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return }
+        let build = String(Int(built.timeIntervalSince1970))
+        guard UserDefaults.standard.string(forKey: "keyPermissionPromptBuild") != build else { return }
+        UserDefaults.standard.set(build, forKey: "keyPermissionPromptBuild")
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Cho phép Lumina dùng phím độ sáng"
+        alert.informativeText = "Để F1/F2 chỉnh đúng màn đang có con trỏ chuột, macOS cần bạn cho phép Lumina.\n\n"
+            + "Bấm “Cấp quyền”: Lumina mở đúng trang Cài đặt. Ở đó bấm + › Lumina.app › “Override System Protections”, "
+            + "bấm OK từng mục rồi xác nhận bằng vân tay hoặc mật khẩu. macOS không cho app nào tự cấp quyền này, "
+            + "nên bước xác nhận luôn là của bạn."
+        alert.addButton(withTitle: "Cấp quyền")
+        alert.addButton(withTitle: "Để sau")
+        if alert.runModal() == .alertFirstButtonReturn { keyService.requestPermission() }
+    }
 
     // MARK: Đồng bộ độ sáng (theo nit)
 

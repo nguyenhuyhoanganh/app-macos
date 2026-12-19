@@ -5,8 +5,10 @@ import LuminaCore
 /// Giữ phím độ sáng của bàn phím Apple (sự kiện hệ thống NX_SYSDEFINED) bằng event tap, như BetterDisplay
 /// (`CGEventTapCreate` + `CGEventGetLocation`): phím chỉnh màn đang có con trỏ, kể cả màn ngoài qua DDC.
 ///
-/// Event tap chủ động (nuốt được sự kiện) cần quyền Trợ năng. Chưa có quyền thì phím vẫn về macOS như cũ,
-/// và Lumina thử lại mỗi 2 giây để bật ngay khi người dùng cấp quyền, không cần mở lại app.
+/// Event tap chủ động (nuốt được sự kiện) cần quyền Trợ năng — trên macOS 27 là "Override System Protections"
+/// trong System & App Protection Override; quyền hẹp "Choose Apps" không đủ (đo: tạo tap thất bại).
+/// Chưa có quyền thì phím vẫn về macOS như cũ. Lumina kiểm tra mỗi 2 giây: tạo tap ngay khi có quyền,
+/// và nếu macOS tắt tap đang chạy (đổi quyền giữa chừng) thì bật lại hoặc tạo lại, không cần mở lại app.
 @MainActor
 final class BrightnessKeyService {
     /// (tăng?, bước mịn?, vị trí con trỏ lúc nhấn) → true nếu Lumina đã xử lý (nuốt phím).
@@ -18,7 +20,7 @@ final class BrightnessKeyService {
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var retry: Timer?
+    private var watch: Timer?
     private var enabled = false
     /// Phím Lumina đã nhận lúc nhấn: lúc nhả cũng nuốt, để macOS không nhận nửa sự kiện.
     private var swallowing: Set<MediaKey.Brightness> = []
@@ -38,25 +40,37 @@ final class BrightnessKeyService {
     }
 
     private func start() {
-        guard tap == nil else { return }
-        if createTap() {
-            retry?.invalidate()
-            retry = nil
-            isActive = true
-        } else if retry == nil {
-            retry = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.enabled else { return }
-                    self.start()
-                }
+        check()
+        guard watch == nil else { return }
+        watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.enabled else { return }
+                self.check()
             }
-            retry?.tolerance = 0.5
         }
+        watch?.tolerance = 0.5
+    }
+
+    /// Chưa có tap thì tạo; có rồi mà macOS đã tắt thì bật lại, không được thì bỏ để lần sau tạo lại.
+    /// Đã gặp trên macOS 27: chốt quyền hẹp → macOS tắt tap của Lumina mà callback không nhận được gì,
+    /// và cửa sổ cứ báo là đã có quyền.
+    private func check() {
+        if let tap {
+            if CGEvent.tapIsEnabled(tap: tap) { isActive = true; return }
+            CGEvent.tapEnable(tap: tap, enable: true)
+            if CGEvent.tapIsEnabled(tap: tap) { isActive = true; return }
+            teardown()
+        }
+        isActive = createTap()
     }
 
     private func stop() {
-        retry?.invalidate()
-        retry = nil
+        watch?.invalidate()
+        watch = nil
+        teardown()
+    }
+
+    private func teardown() {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)

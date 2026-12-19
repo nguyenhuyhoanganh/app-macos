@@ -9,7 +9,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Lumina" "$APP/Contents/MacOS/Lumina"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-codesign --force -s - "$APP"
+# Bản cài vào /Applications: ký bằng chứng chỉ riêng nếu có (scripts/make-signing-identity.sh), để macOS
+# giữ quyền đã cấp (phím độ sáng) qua các lần cập nhật — bản ad-hoc bị coi là app mới mỗi lần build.
+# macOS hỏi mật khẩu keychain để cho codesign dùng khoá: bấm "Allow". Bản build để test vẫn ký ad-hoc.
+IDENTITY="${LUMINA_SIGN_IDENTITY:-Lumina Local Signing}"
+if [[ "${1:-}" == "--install" ]] && security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+  if ! codesign --force --timestamp=none -s "$IDENTITY" "$APP"; then
+    echo "Không ký được bằng “$IDENTITY” — ký ad-hoc (quyền đã cấp sẽ mất như trước)"
+    codesign --force -s - "$APP"
+  fi
+else
+  codesign --force -s - "$APP"
+fi
 echo "Built $APP"
 if [[ "${1:-}" == "--install" ]]; then
   DEST=/Applications/Lumina.app

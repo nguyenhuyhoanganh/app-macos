@@ -32,6 +32,26 @@ struct PendingBanner: View {
     }
 }
 
+/// Phím độ sáng đang bật mà chưa có quyền: nút đưa thẳng tới trang xin quyền của macOS.
+struct KeyPermissionBanner: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "keyboard.badge.exclamationmark").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("F1/F2 chưa chỉnh được màn dưới chuột").font(.system(size: 12, weight: .medium))
+                Text("Cần cho phép Lumina trong Cài đặt hệ thống").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button("Cấp quyền") { app.openAccessibilitySettings() }
+                .controlSize(.small)
+                .accessibilityLabel("Cấp quyền phím độ sáng")
+        }
+        .platter(padding: 10)
+    }
+}
+
 /// Thông báo lỗi có nút đóng — dùng chung cho popover và cửa sổ.
 struct ErrorBanner: View {
     @Environment(AppState.self) private var app

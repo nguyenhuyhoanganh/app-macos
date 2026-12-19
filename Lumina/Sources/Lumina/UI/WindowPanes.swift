@@ -565,8 +565,10 @@ private struct BrightnessKeysRows: View {
                 Button("Mở Cài đặt") { app.openAccessibilitySettings() }
             } label: {
                 Text("Cần quyền Trợ năng")
-                Text("Bật Lumina trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Trợ năng. "
-                     + "Nếu Lumina đã bật mà phím vẫn chưa ăn (sau khi cập nhật app), xoá Lumina khỏi danh sách rồi thêm lại.")
+                Text("Bật Lumina trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Trợ năng. macOS 27: trang "
+                     + "“System & App Protection Override”, bấm + › Lumina.app › “Override System Protections” — "
+                     + "quyền hẹp “Choose Apps” không đủ để bắt phím. Đã bật mà phím vẫn chưa ăn (sau khi cập nhật app): "
+                     + "xoá Lumina khỏi danh sách rồi thêm lại.")
             }
         }
         if BetterDisplayCheck.isRunning {

@@ -860,6 +860,17 @@ extension DevTools {
             return screen.frame.contains(f)
         }
 
+        /// Độ lệch của dải OSD so với chỗ đúng: mép trên trùng mép màn, tâm ở giữa tai thỏ (hoặc giữa màn).
+        func osdOffset(_ d: DisplaySnapshot) -> Double {
+            guard let f = app.osd.frame, let s = NSScreen.screens.first(where: { $0.displayID == d.id }) else { return 99 }
+            let notch = BrightnessOSD.notchWidth(s)
+            let center = notch > 0 ? s.frame.minX + (s.auxiliaryTopLeftArea?.width ?? 0) + notch / 2 : s.frame.midX
+            return Double(abs(f.maxY - s.frame.maxY) + abs(f.midX - center))
+        }
+        func saveOSD(_ name: String) {
+            guard let dir = ProcessInfo.processInfo.environment["LUMINA_OSD_PNG_DIR"], let png = app.osd.snapshotPNG() else { return }
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+        }
         print("event tap thật: " + (app.keyService.isActive ? "đang giữ phím (đã có quyền Trợ năng)" : "chưa có quyền Trợ năng"))
         let steps: [(Double, () -> Void)] = [
             (1.0, { macBefore = value(mac); extBefore = value(ext)
@@ -872,17 +883,20 @@ extension DevTools {
             (2.0, { check("chuột trên Kuycon, F1 → Lumina nhận (macOS không thấy)", press(false, on: ext))
                     check(String(format: "Kuycon xuống đúng 1 ô: %.4f (cần 0,6875)", value(ext)), near(value(ext), 0.6875, 1e-9))
                     check("MacBook đứng yên", near(value(mac), 0.5, 1e-9))
-                    check("OSD hiện trên Kuycon: “\(app.osd.text)”", onScreen(ext) && app.osd.text.contains(ext.name))
+                    // Như BetterDisplay + Alcove: dải luôn ở tai thỏ màn MacBook, icon cho biết màn nào vừa chỉnh.
+                    check("chỉnh Kuycon → dải hiện ở tai thỏ MacBook, icon màn ngoài", onScreen(mac) && app.osd.symbol == "display")
+                    check(String(format: "dải chạm mép trên, giữa tai thỏ (lệch %.1f)", osdOffset(mac)), osdOffset(mac) < 1)
                     check("chuột trên MacBook, Shift + Option + F2 → bước ¼ ô", press(true, on: mac, [.shift, .option]))
                     check(String(format: "MacBook %.6f (cần 0,515625)", value(mac)), near(value(mac), 0.515625, 1e-9))
                     check("Kuycon đứng yên", near(value(ext), 0.6875, 1e-9))
-                    check("OSD chuyển sang MacBook", onScreen(mac))
+                    check("chỉnh MacBook → vẫn ở tai thỏ, icon mặt trời", onScreen(mac) && app.osd.symbol == "sun.max.fill")
                     check("Option + F1 để macOS mở Cài đặt Màn hình", !press(false, on: mac, [.option]) && near(value(mac), 0.515625, 1e-9))
                     // Xuống đoạn làm tối phần mềm trên cả hai màn.
                     app.setBrightness(0.5, for: ext)
                     app.setBrightness(0.25, for: mac)
                     _ = press(false, on: ext)
                     _ = press(false, on: mac) }),
+            (2.6, { saveOSD("osd-macbook-toi-them.png") }),
             (3.0, { let e = app.brightness[ext.id], m = app.brightness[mac.id]
                     check(String(format: "Kuycon 43,75%%: đèn nền 0, làm tối %.3f (BetterDisplay: 0 / 0,875)", e?.software ?? -1),
                           near(e?.hardware ?? -1, 0) && near(e?.software ?? -1, 0.875))
@@ -909,7 +923,8 @@ extension DevTools {
                           near(value(mac), BrightnessStep.next(source, up: true, fine: false), 1e-9))
                     check("Kuycon theo nit của MacBook", near(value(ext), BrightnessSync.target(
                         sourceValue: value(mac), source: app.model(for: mac), target: app.model(for: ext)), 0.003))
-                    check("OSD trên Kuycon ghi “đồng bộ”: “\(app.osd.text)”", onScreen(ext) && app.osd.text.contains("đồng bộ")) }),
+                    check("đồng bộ, chuột trên Kuycon → dải ở tai thỏ, icon màn ngoài", onScreen(mac) && app.osd.symbol == "display") }),
+            (6.0, { saveOSD("osd-kuycon.png") }),
             (6.5, { app.brightnessSync = beforeSync
                     app.setBrightness(macBefore, for: mac)
                     app.setBrightness(extBefore, for: ext) }),
